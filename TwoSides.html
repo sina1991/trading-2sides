@@ -1,0 +1,68 @@
+<!doctype html><html lang="fa" dir="rtl"><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>شبیه‌ساز دو حساب</title>
+<style>
+*{box-sizing:border-box}body{margin:3vh auto;padding:0 14px;max-width:1080px;background:#091622;color:#edf6ff;font:15px/1.9 Tahoma,Arial,sans-serif}h1{font-size:clamp(22px,4vw,32px);margin:5px 0 15px}small,label,p,summary{color:#aac2d5}nav,.bar,.cards,.fields{display:flex;gap:8px;flex-wrap:wrap}nav button,.cards>div{flex:1}button,input{font:inherit;border:1px solid #365064;border-radius:10px;padding:8px 14px;background:#152b3e;color:inherit}button,summary{cursor:pointer}button:disabled{opacity:.42;cursor:default}button:hover:enabled{border-color:white}button[aria-pressed=true],.go{background:#65e4c4;color:#082729;font-weight:bold}article,.cards>div,details{background:#102334;border:1px solid #253e53;border-radius:16px;padding:16px;margin-top:14px}.cards>div{min-width:145px}.cards b{display:block;font: bold 24px/1.7 Arial;text-align:right}input{width:100%;direction:ltr;background:#091a29}label{flex:1 1 190px}.path{letter-spacing:3px;margin:6px 0 12px}.win,header{color:#6be6c6}.loss{color:#ff998d}.bar button{flex:auto}table{width:100%;min-width:570px;text-align:center;border-collapse:collapse}td,th{padding:7px;border-bottom:1px solid #294154}td{direction:ltr}tbody tr:first-child{background:#19364a}section{overflow:auto;max-height:340px}progress{width:100%;accent-color:#58dec1}header{font:bold 13px Arial;letter-spacing:2px}p{margin:8px 0}summary{font-weight:bold}input[type=range]{accent-color:#65e4c4;padding:0}footer{margin:20px 0;color:#9eb8cc}svg{display:block;width:100%;height:100px}
+</style>
+<header dir=ltr> TWO SIDES / XAUUSD</header><h1>شبیه‌ساز گام‌به‌گام معاملات</h1>
+<nav></nav><main></main>
+<footer>هر فاز با موجودی مستقل شروع می‌شود. هزینه‌های قبلی فقط در خالص پروژه لحاظ می‌شوند. تغییر تنظیمات، پخش همان تب را به ابتدا برمی‌گرداند. با بستن صفحه اطلاعات پاک می‌شود.</footer>
+<script>
+const fmt=x=>Number(x.toFixed(2)),money=x=>'<bdi dir=ltr>'+fmt(x)+' $</bdi>';
+function sim(a,s){
+let [base,real,lot,pct,cost,feeP,feeR,share,target]=a, hedge=Math.round(lot*pct+1e-9)/100;
+if(!hedge||!base||!real||!target||share>100||a.some(x=>!Number.isFinite(x)||x<0)||!/^[WL]*$/.test(s))throw Error('مقادیر و مسیر معاملات را بررسی کنید.');
+let p=0,r=0,d=1,loss=0,start=0,rows=[],state='مسیر ناتمام';
+for(let c of s){
+if(loss===2){d++;loss=0;start=p}
+const win=c==='W',goal=fmt(base*target/100);
+if(!win)loss++;
+const gross=win?goal-p+feeP:-150*lot;
+p=win?goal:fmt(p+gross-feeP);
+r=fmt(r-gross*hedge/lot-feeR);
+rows.push([d,c,fmt(base+p),fmt(real+r)]);
+if(real+r<=0){state='اتمام موجودی شخصی';break}
+if(p<=-base*.1||p-start<=-base*.05){state='حد افت';break}
+if(win){state='هدف';break}
+if(rows.length>=5){state='پایان فاز · سقف ۵ پوزیشن';break}
+}
+return {rows,state,hedge,net:fmt(r-cost+(state==='هدف'?share*p/100:0)),r,p}}
+const usd=x=>'<bdi dir=ltr>$'+x.toFixed(2)+'</bdi>', delta=x=>'<bdi dir=ltr class="'+(x<0?'loss':'win')+'">'+(x>0?'+':'')+x.toFixed(2)+'</bdi>';
+let pause=()=>{};
+for(let i=0;i<3;i++){
+const tab=document.createElement('button'),panel=document.createElement('div');
+tab.textContent=['فاز اول · چالش','فاز دوم · تأیید','فاز سوم · فاند'][i];
+document.querySelector('nav').append(tab);document.querySelector('main').append(panel);
+tab.onclick=()=>{pause();document.querySelectorAll('nav button').forEach(t=>t.setAttribute('aria-pressed',t===tab));document.querySelectorAll('main>div').forEach(t=>t.hidden=t!==panel)};
+panel.hidden=true;
+const names=['نام حساب پراپ','نام حساب شخصی','موجودی پراپ ($)','موجودی شخصی ($)','لات پراپ','نسبت حجم شخصی ٪','هزینه قبلی ($)','کارمزد هر معامله پراپ ($)','کارمزد هر معامله شخصی ($)','سهم پرداختی ٪','هدف ٪'];
+const vals=['Prop-'+(i+1),'Real-'+(i+1),6000,200,0.8,[12.5,22.5,33.75][i],[50,110,177.5][i],0,0,i===2?80:0,[8,5,6][i]];
+panel.innerHTML='<details><summary>تنظیمات حساب‌ها و ماشین حساب فاز</summary><div class="fields">'+names.map((n,j)=>'<label>'+n+'<input '+(j<2?'':'type=number min=0 step=any ')+(j===9&&i<2?'readonly ':'')+'value="'+vals[j]+'"></label>').join('')+'</div></details>'+
+'<div class="cards"></div><article><div class="status" aria-live="polite"></div><label>حداکثر ۵ پوزیشن در هر فاز · مسیر از چپ به راست · W برد پراپ و L باخت پراپ<input class="path" maxlength=5 value="LW"></label><div class="bar">'+['از ابتدا','گام قبل','گام بعد','پخش خودکار','تا پایان'].map((n,j)=>'<button class="'+(j===2?'go':'')+'">'+n+'</button>').join('')+'</div><input type=range aria-label="شماره معامله" min=0 value=0><div class="bar"><button class="win">ثبت برد تا هدف W</button><button class="loss">ثبت باخت L</button></div><small>ثبت دستی، ادامه مسیر را از گام فعلی جایگزین می‌کند.</small></article><article><div class="chart"></div><section></section></article>';
+const q=s=>panel.querySelector(s),path=q('.path'),slider=q('[type=range]'),fields=[...panel.querySelectorAll('.fields input')],buttons=[...panel.querySelectorAll('button')];
+let k=0,timer,s='',end=0;
+function stop(){clearInterval(timer);timer=null;buttons[3].textContent='پخش خودکار'}
+function draw(){
+try{
+let v=fields.map(x=>x.value.trim());s=path.value.toUpperCase().replace(/\s/g,'');
+if(v.includes('')||v[0]===v[1])throw Error('نام‌های متفاوت و مقادیر کامل وارد کنید.');
+let a=v.slice(2).map(Number),[base,real,lot,pct,cost,fp,fr,share,target]=a;
+end=sim(a,s).rows.length;k=Math.min(end,Math.max(0,k));if(k===end)stop();
+let z=sim(a,s.slice(0,k)),rows=z.rows,done=z.state!=='مسیر ناتمام',goal=fmt(base*target/100);
+slider.max=end;slider.value=k;
+buttons.forEach((b,j)=>b.disabled=j<2?!k:j<5?k===end:done||k>=5);
+q('.cards').innerHTML=['موجودی پراپ','موجودی شخصی','خالص پروژه'].map((n,j)=>'<div>'+n+'<b>'+[usd(base+z.p),usd(real+z.r),delta(z.net)][j]+'</b>'+['تغییر '+delta(z.p),'تغییر '+delta(z.r),'هزینه قبلی '+usd(cost)][j]+'</div>').join('');
+q('.status').innerHTML='<b>گام '+k+' از '+end+' · روز '+(rows.at(-1)?.[0]||1)+' · '+(done?z.state:k===end?'پایان مسیر ورودی':k?'در حال بررسی':'آماده')+'</b><p>هدف '+target+'٪ معادل '+usd(goal)+' · حجم شخصی '+z.hedge+' لات · سهم دریافتی فرضی '+usd(z.state==='هدف'?share*z.p/100:0)+'</p><div class="win">بالانس هدف '+usd(base+goal)+(z.p===goal?' · هدف پراپ تأیید شد':done?' · فاز متوقف شد':' · سود خالص لازم در برد بعدی <bdi dir="ltr">'+fmt(base+goal)+' − '+fmt(base+z.p)+' = '+fmt(goal-z.p)+' $</bdi>'+(fp?' · سود قبل از کارمزد '+usd(goal-z.p+fp):''))+'</div><progress max="'+goal+'" value="'+Math.max(0,z.p)+'"></progress>'+(end<s.length?'<small>پس از توقف فاز، '+(s.length-end)+' معامله اجرا نمی‌شود.</small>':'');
+let data=[[0,'—',base,real],...rows],limit=1;
+for(let r of data)limit=Math.max(limit,Math.abs(r[2]-base),Math.abs(r[3]-real));
+q('.chart').innerHTML='<span class=win>● تغییر پراپ</span>　<span style="color:#ffbc67">● تغییر شخصی</span>　<small>از موجودی اولیه، به دلار</small><svg viewBox="0 0 600 100" preserveAspectRatio="none"><path d="M0 50H600" stroke="#49677c" stroke-dasharray="4 4"/>'+[2,3].map(j=>'<polyline fill="none" stroke="'+(j===2?'#6be6c6':'#ffbc67')+'" stroke-width="2.5" points="'+data.map((r,t)=>600*t/Math.max(1,k)+','+(50-45*(r[j]-data[0][j])/limit)).join(' ')+'"/>').join('')+'</svg>';
+q('section').innerHTML='<table><thead><tr><th>گام</th><th>روز</th><th>پراپ</th><th>تغییر پراپ</th><th>مانده پراپ</th><th>تغییر شخصی</th><th>مانده شخصی</th></tr></thead><tbody>'+data.map(([d,c,p,r],t)=>'<tr>'+[t,d,c,delta(p-data[Math.max(0,t-1)][2]),usd(p),delta(r-data[Math.max(0,t-1)][3]),usd(r)].map(x=>'<td>'+x+'</td>').join('')+'</tr>').reverse().join('')+'</tbody></table>';q('section').scrollTop=0
+}catch(e){stop();q('.status').textContent=e.message;for(let sel of ['.cards','.chart','section'])q(sel).innerHTML='';buttons.forEach(b=>b.disabled=true);slider.max=0}}
+function move(n){stop();k=n;draw()}
+panel.oninput=e=>move(e.target===slider?+slider.value:0);
+buttons.forEach((b,j)=>b.onclick=()=>{
+if(j===3){if(timer)return stop();pause();pause=stop;b.textContent='توقف';timer=setInterval(()=>{k++;draw()},1050);return}
+if(j>=5){path.value=s.slice(0,k)+(j===5?'W':'L');move(k+1);return}
+move([0,k-1,k+1,0,end][j])});
+draw()}
+document.querySelector('nav button').click();
+</script>
+<details><summary>فرض‌های محاسبه</summary>هر لات طلا ۱۰۰ اونس و فاصله حد ضرر ۱٫۵۰ دلار است. برد، موجودی پراپ را پس از کارمزد دقیقاً به هدف همان فاز می‌رساند و مسیر پایان می‌یابد. تغییر حساب شخصی با نسبت حجم واقعی دو حساب و حرکت معکوس محاسبه می‌شود. حجم شخصی به نزدیک‌ترین ۰٫۰۱ لات گرد می‌شود. روز بعد از دو باخت شروع می‌شود. افت روزانه ۵٪ و کل ۱۰٪ از سرمایه اولیه، در پایان هر معامله بررسی می‌شوند. در فاز سوم سهم سود فقط در صورت رسیدن به هدف به خالص افزوده می‌شود. مارجین، لغزش، افت شناور و بازگشت هزینه ثبت‌نام محاسبه نمی‌شوند. این شبیه‌ساز آفلاین است و سفارش واقعی نمی‌فرستد.</details></html>
