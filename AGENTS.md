@@ -13,3 +13,4 @@ node tests/test.cjs
 bash -n scripts/install.sh
 python3 -m py_compile server.py
 ```
+For releases update VERSION on main. The release workflow tests the installer twice before creating the tag and release for that commit.

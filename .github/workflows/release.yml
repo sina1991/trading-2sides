@@ -1,7 +1,8 @@
 name: Release simulator
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['VERSION']
 permissions:
   contents: write
 jobs:
@@ -23,8 +24,8 @@ jobs:
           python3 - <<'PY'
           import json, os, urllib.request
           url = os.environ['GITHUB_API_URL'] + '/repos/' + os.environ['GITHUB_REPOSITORY'] + '/releases'
-          tag = os.environ['GITHUB_REF_NAME']
-          data = dict(tag_name=tag, name='Two Sides '+tag, body=open('CHANGELOG.md').read().split('\n# ')[0])
+          tag = open('VERSION').read().strip()
+          data = dict(tag_name=tag, target_commitish=os.environ['GITHUB_SHA'], name='Two Sides '+tag, body=open('CHANGELOG.md').read().split('\n# ')[0])
           req = urllib.request.Request(url,json.dumps(data).encode(),{'Authorization':'Bearer '+os.environ['TOKEN'],'Content-Type':'application/json'})
           print(json.load(urllib.request.urlopen(req))['html_url'])
           PY
