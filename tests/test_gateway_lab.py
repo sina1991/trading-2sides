@@ -103,3 +103,54 @@ class Gateway(unittest.TestCase):
             a = gateway.prepare(config, html)
             self.assertEqual(a, gateway.prepare(*a))
             self.assertEqual(a[1].count("href="), 2)
+
+    def test_explicit_subject(self):
+        uid = "12345678-4321-4321-abcd-0123456789ab"
+        client = create(self.lab, None, "uuid:" + uid).test_client()
+        for headers, code in [
+            ({"X-Lab-Subject": uid}, 200),
+            (self.headers, 403),
+            ({"X-Lab-Subject": uid[:-1] + "c"}, 403),
+            ({}, 403),
+        ]:
+            self.assertEqual(
+                client.get(
+                    PREFIX + "/", headers=headers, base_url=self.base
+                ).status_code,
+                code,
+            )
+
+    def test_diagnostics(self):
+        for headers, reason in [
+            ({}, "SSO_HEADERS_MISSING"),
+            ({"X-Lab-Subject": "<test>"}, "SSO_EMAIL_MISSING"),
+            ({"X-Lab-Email": "user@example.org"}, "SSO_EMAIL_MISMATCH"),
+        ]:
+            r = self.client.get(PREFIX + "/", headers=headers, base_url=self.base)
+            self.assertEqual(r.status_code, 403)
+            self.assertIn(reason, r.text)
+            self.assertNotIn("example.org", r.text)
+            self.assertNotIn("<test>", r.text)
+        self.lab.public.assert_not_called()
+
+    def test_legacy_migration(self):
+        old = (
+            "server_name x.30na.top;\n"
+            + gateway.ROUTE
+            + gateway.OLD_LAB_ROUTE
+            + "    location = /projects/ { }"
+        )
+        simulator = gateway.ROUTE
+        with patch.multiple(
+            gateway,
+            SLUG="trading-2sides-lab",
+            URL=ORIGIN + PREFIX + "/",
+            ROUTE=gateway.LAB_ROUTE,
+        ):
+            a = gateway.prepare(old, "<ul></ul>")
+            self.assertEqual(a, gateway.prepare(*a))
+            self.assertIn(simulator, a[0])
+            self.assertEqual(
+                a[0].count("proxy_set_header X-Lab-Subject $lab_subject;"), 1
+            )
+            self.assertIn("proxy_pass_request_headers off;", a[0])

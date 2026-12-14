@@ -31,7 +31,7 @@ py="$app/venv/bin/python"
 "$py" -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: -r lab/requirements.txt
 "$py" -m unittest discover -s tests -p test_lab.py
 install -m644 lab/*.py "$app/lab/"
-install -m644 lab/templates/index.html "$app/lab/templates/"
+install -m644 lab/templates/denied.html lab/templates/index.html "$app/lab/templates/"
 install -m644 scripts/lab-launch.py "$app/"
 "$py" - <<'PY'
 from cryptography.fernet import Fernet

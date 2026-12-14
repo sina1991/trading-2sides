@@ -15,7 +15,15 @@ nginx -t
 getent group www-data >/dev/null
 "$app/venv/bin/python" -m unittest discover -s tests -p test_lab.py
 "$app/venv/bin/python" -m unittest discover -s tests -p test_gateway_lab.py
-python3 -I - <<'PY'
+case "${1:-}" in
+  --select-operator)
+    read -r -p "Your own verified SSO email or Keycloak UUID: " identity
+    [[ -n "$identity" ]] || exit 1 ;;
+  --reset-operator) identity=DEFAULT ;;
+  "") identity= ;;
+  *) exit 2 ;;
+esac
+LAB_SELECTION="$identity" python3 -I - <<'PY'
 from pathlib import Path
 import os,re
 os.umask(0o077)
@@ -23,9 +31,19 @@ data=dict(line.split('=',1) for line in Path('/etc/30na-login/local/installation
 if data.get('domain')!='x.30na.top' or not re.fullmatch(r'[a-zA-Z0-9._+%-]+@[a-zA-Z0-9.-]+',data.get('operator','')):
     raise SystemExit('Missing or invalid shared login operator')
 path=Path('/etc/twosides-lab/sso-email')
-if path.exists() and path.read_text().strip()!=data['operator']:
-    raise SystemExit('Operator mismatch')
-if not path.exists():path.write_text(data['operator']+'\n')
+choice=os.environ['LAB_SELECTION'].strip()
+if choice=='DEFAULT':
+    choice=data['operator']
+elif not choice:
+    choice=path.read_text().strip() if path.exists() else data['operator']
+if re.fullmatch(r'(?:uuid:)?[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}',choice):
+    choice='uuid:'+choice.split(':')[-1].lower()
+elif not re.fullmatch(r'[a-zA-Z0-9._+%-]+@[a-zA-Z0-9.-]+',choice):
+    raise SystemExit('Invalid operator')
+from tempfile import NamedTemporaryFile
+with NamedTemporaryFile('w',dir=path.parent,delete=False) as out:
+    out.write(choice+'\n')
+os.replace(out.name,path)
 PY
 install -d -m755 "$unit.d"
 printf '%s\n' 'd /run/twosides-lab 2710 twosides-demo www-data -' >/etc/tmpfiles.d/twosides-lab.conf
@@ -40,7 +58,7 @@ ReadWritePaths=/run/twosides-lab
 UNIT
 systemd-analyze verify "$unit"
 install -m644 lab/app.py "$app/lab/app.py"
-install -m644 lab/templates/index.html "$app/lab/templates/index.html"
+install -m644 lab/templates/denied.html lab/templates/index.html "$app/lab/templates/"
 systemctl daemon-reload
 systemctl restart twosides-lab
 sock=/run/twosides-lab/gateway.sock
@@ -66,7 +84,10 @@ for suffix,identity,expected in [('',None,403),('',email,200),('phase/1',email,2
     conn.sock=socket.socket(socket.AF_UNIX)
     conn.sock.settimeout(8)
     conn.sock.connect('/run/twosides-lab/gateway.sock')
-    conn.request('GET','/trading-2sides-lab/'+suffix,headers={'X-Lab-Email':identity} if identity else {})
+    headers={}
+    if identity:
+        headers={'X-Lab-Subject':identity[5:]} if identity.startswith('uuid:') else {'X-Lab-Email':identity}
+    conn.request('GET','/trading-2sides-lab/'+suffix,headers=headers)
     r=conn.getresponse()
     r.read()
     conn.close()

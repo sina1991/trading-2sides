@@ -29,7 +29,7 @@ ROUTE = '''    # trading-2sides simulator
 '''
 
 
-LAB_ROUTE = '''    # private Two Sides Lab
+OLD_LAB_ROUTE = '''    # private Two Sides Lab
     location = /trading-2sides-lab { return 308 /trading-2sides-lab/; }
     location ^~ /trading-2sides-lab/ {
         auth_request /oauth2/auth;
@@ -46,7 +46,15 @@ LAB_ROUTE = '''    # private Two Sides Lab
     }
 '''
 
+LAB_ROUTE = OLD_LAB_ROUTE.replace(
+    '        proxy_pass_request_headers off;',
+    '        auth_request_set $lab_subject $upstream_http_x_auth_request_user;\n'
+    '        proxy_pass_request_headers off;'
+).replace('        proxy_set_header Origin', '        proxy_set_header X-Lab-Subject $lab_subject;\n        proxy_set_header Origin')
+
 def prepare(config, page):
+    if ROUTE == LAB_ROUTE and config.count(OLD_LAB_ROUTE)==1 and LAB_ROUTE not in config:
+        config = config.replace(OLD_LAB_ROUTE, LAB_ROUTE)
     anchors = list(re.finditer(r'(?m)^[ \t]*location = /projects/ \{', config))
     if len(anchors) != 1 or f'server_name {DOMAIN};' not in config:
         raise ValueError('Unexpected gateway')

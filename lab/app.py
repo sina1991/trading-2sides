@@ -1,3 +1,4 @@
+import re
 import os
 import secrets
 import threading
@@ -41,8 +42,31 @@ def create(lab, token, operator=None):
         if request.host != "127.0.0.1:8792" or request.query_string:
             abort(400)
         if operator:
-            if request.headers.get("X-Lab-Email", "").lower() != operator.lower():
-                abort(403)
+            email = request.headers.get("X-Lab-Email", "").strip().lower()
+            subject = request.headers.get("X-Lab-Subject", "").strip()
+            # Only an explicitly pinned Keycloak UUID can override the default email.
+            uuid = (
+                subject
+                if re.fullmatch(
+                    r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", subject
+                )
+                else ""
+            )
+            if operator.startswith("uuid:"):
+                allowed = bool(uuid and operator[5:] == uuid.lower())
+            else:
+                allowed = bool(email and email == operator.lower())
+            if not allowed:
+                if not email and not subject:
+                    reason = "SSO_HEADERS_MISSING"
+                elif operator.startswith("uuid:"):
+                    reason = "SSO_SUBJECT_MISMATCH"
+                elif not email:
+                    reason = "SSO_EMAIL_MISSING"
+                else:
+                    reason = "SSO_EMAIL_MISMATCH"
+                # Never echo an address, authorization header, or untrusted HTML.
+                return render_template("denied.html", reason=reason, uuid=uuid), 403
         auth = request.authorization
         if not operator and (
             not auth
@@ -175,6 +199,6 @@ if __name__ == "__main__":
     operator = None
     if os.getenv("LAB_SHARED_LOGIN") == "1":
         operator = (Path(directory) / "sso-email").read_text().strip()
-        if not operator or "@" not in operator:
+        if not operator or ("@" not in operator and not operator.startswith("uuid:")):
             raise SystemExit("Missing SSO operator")
     run(Lab(home / "state.sqlite", key), token, operator)
