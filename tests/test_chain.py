@@ -452,7 +452,7 @@ class ChainTests(unittest.TestCase):
 
     def test_missing_history_no_reset(self):
         mt = self.stopped_before_confirmation()
-        mt.history_deals_get = lambda **kwargs: ()
+        mt.history_deals_get = lambda *args, **kwargs: ()
         self.lab.reconcile(1,release=True)
         s=self.lab.load(1)
         self.assertEqual(s["recovery_error"],"ORDER_HISTORY_MISSING")
@@ -482,3 +482,12 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(bind(path,old,c,True),"OK")
         self.assertEqual(attempts,[333])
         self.assertFalse(mt.sent)
+
+    def test_recover_from_bounded_history_when_filters_are_empty(self):
+        mt = self.stopped_before_confirmation()
+        mt.history_deals_get = lambda *window, **filters: tuple(mt.history) if window else ()
+        self.lab.reconcile(1)
+        s = self.lab.load(1)
+        self.assertEqual((s["pnl"],s["losses"],s["status"]),(-120,1,"review"))
+        self.assertEqual(len(mt.sent),1)
+        self.assertFalse(self.mt[1,"personal"].sent)

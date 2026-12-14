@@ -182,7 +182,7 @@ def position(mt, p):
     return pos
 
 
-def status(mt, p):
+def status(mt, p, *, history_window=None):
     pos = position(mt, p)
     if pos:
         if p["role"] == "prop":
@@ -193,6 +193,9 @@ def status(mt, p):
                     entry_price=float(getattr(pos, "price_open", 0)),
                     entry_ms=int(getattr(pos, "time_msc", 0)))
     history = mt.history_deals_get(position=p["position"])
+    if history_window is not None and not any(
+            d.entry == mt.DEAL_ENTRY_OUT for d in history or ()):
+        history = tuple(d for d in history_window if d.position_id == p["position"])
     if not history:
         raise ConnectionError()
     check(
@@ -247,6 +250,14 @@ def recover_demo(mt, c, p):
     check(p["order_id"] > 0 and p["deal"] > 0)
     # MT5 filters ticket= by DEAL_ORDER. Verify the distinct deal ticket below.
     deals = mt.history_deals_get(ticket=p["order_id"])
+    window = None
+    if not deals:
+        parts = p.get("id", "").split(":")
+        if len(parts) == 3 and parts[1].isdigit():
+            stamp = int(parts[1])
+            if 0 < stamp <= time.time() + 120:
+                window = mt.history_deals_get(max(0, stamp - 3600), stamp + 36 * 3600) or ()
+                deals = tuple(d for d in window if getattr(d, "order", None) == p["order_id"])
     if not deals:
         return dict(state="waiting", diagnostic="ORDER_HISTORY_MISSING")
     check(len(deals) == 1)
@@ -257,7 +268,7 @@ def recover_demo(mt, c, p):
           and d.type == (mt.ORDER_TYPE_BUY if p["side"] == "BUY" else mt.ORDER_TYPE_SELL)
           and d.position_id > 0)
     receipt = dict(p, position=d.position_id)
-    observed = status(mt, dict(receipt, recover_ticket=d.ticket))
+    observed = status(mt, dict(receipt, recover_ticket=d.ticket), history_window=window)
     account(mt, c, probe=True)
     return dict(observed, position=d.position_id, evidence="exact_entry_deal")
 
