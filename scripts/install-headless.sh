@@ -45,17 +45,21 @@ if [[ ! -f $app/.prepared ]]; then
     [[ -d $home && ! -L $home && $(stat -c %U "$home") == "$name" ]] || exit 1
     chmod 700 "$home"
     install -m644 scripts/prepare-win.sh scripts/portable.py "$app/"
-    curl -fsSL --retry 2 --max-time 180 --proto '=https' --proto-redir '=https' \
-        https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip -o "$app/python.zip"
-    echo "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b  $app/python.zip" | sha256sum -c -
-    install -d -m755 "$app/wheels"
-    python3 -m pip download --only-binary=:all: --platform win_amd64 --python-version 3.11 \
-        --implementation cp --abi cp311 --require-hashes -d "$app/wheels" -r scripts/windows-requirements.txt
-    curl -fsSL --retry 2 --max-time 180 --proto '=https' --proto-redir '=https' \
-        https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe -o "$app/setup.exe"
-    [[ $(head -c2 "$app/setup.exe") == MZ ]] || exit 1
-    chmod 644 "$app/setup.exe" "$app/python.zip" "$app"/wheels/*.whl
-    sha256sum "$app/setup.exe"
+    if [[ -s "$home/.wine/drive_c/Program Files/MetaTrader 5/terminal64.exe" && -s "$home/.wine/drive_c/Python311/python.exe" ]]; then
+        echo "Resuming existing Wine installation without downloading installers"
+    else
+        curl -fsSL --retry 2 --max-time 180 --proto '=https' --proto-redir '=https' \
+            https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip -o "$app/python.zip"
+        echo "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b  $app/python.zip" | sha256sum -c -
+        install -d -m755 "$app/wheels"
+        python3 -m pip download --only-binary=:all: --platform win_amd64 --python-version 3.11 \
+            --implementation cp --abi cp311 --require-hashes -d "$app/wheels" -r scripts/windows-requirements.txt
+        curl -fsSL --retry 2 --max-time 180 --proto '=https' --proto-redir '=https' \
+            https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe -o "$app/setup.exe"
+        [[ $(head -c2 "$app/setup.exe") == MZ ]] || exit 1
+        chmod 644 "$app/setup.exe" "$app/python.zip" "$app"/wheels/*.whl
+        sha256sum "$app/setup.exe"
+    fi
     echo "Running isolated setup as $name"
     systemd-run --quiet --wait --collect --pipe --unit=twosides-win-setup \
         --uid="$name" --setenv=HOME="$home" -p PrivateTmp=yes -p NoNewPrivileges=yes \

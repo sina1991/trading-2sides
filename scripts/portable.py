@@ -12,7 +12,24 @@ def validate(exe):
         if len(header) == 64 and header.startswith(b"MZ"):
             f.seek(int.from_bytes(header[60:64], "little"))
             if f.read(6) == b"PE\0\0\x64\x86":
-                return
+                # A partially downloaded terminal can already contain the PE signature.
+                coff = f.read(18)
+                count = int.from_bytes(coff[:2], "little")
+                if len(coff) != 18 or not 1 <= count <= 96:
+                    raise ValueError("Invalid PE section count")
+                f.seek(int.from_bytes(coff[14:16], "little"), 1)
+                size = exe.stat().st_size
+                ends = []
+                for _ in range(count):
+                    section = f.read(40)
+                    if len(section) != 40:
+                        raise ValueError("Truncated section table")
+                    length = int.from_bytes(section[16:20], "little")
+                    offset = int.from_bytes(section[20:24], "little")
+                    if length:
+                        ends.append(offset + length)
+                if ends and f.tell() < max(ends) <= size:
+                    return
     raise ValueError(f"Invalid x64 executable: {exe}")
 
 

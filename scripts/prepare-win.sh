@@ -19,11 +19,20 @@ if [[ ! -e "$base/Python311" ]]; then
     mv -T "$work" "$base/Python311"
 fi
 timeout -k 10 90 wine 'C:\Python311\python.exe' -c 'import MetaTrader5 as mt,numpy; print(mt.__version__,numpy.__version__)'
-echo '[3/4] Installing MT5 via /auto'
-if [[ ! -f $HOME/.mt5-prepared ]]; then
-    timeout -k 15 600 wine /opt/twosides-demo/setup.exe /auto
+shopt -s nullglob
+existing=("$base/Program Files"/*/terminal64.exe)
+if (( ${#existing[@]} )); then
+    echo '[3/4] Found existing MT5. Skipping /auto and checking files.'
+else
+    echo '[3/4] Installing MT5 via /auto'
+    rc=0
+    timeout -k 15 600 wine /opt/twosides-demo/setup.exe /auto || rc=$?
+    echo "MT5 installer exit code: $rc"
     wineserver -k || true
-    timeout 30 wineserver -w
+    if ! timeout 30 wineserver -w; then
+        echo 'Wine did not confirm shutdown. Retry after setup exits.'
+        exit 1
+    fi
 fi
 echo '[4/4] Verifying independent portable folders'
 python3 -I /opt/twosides-demo/portable.py

@@ -45,6 +45,11 @@ class Headless(unittest.TestCase):
         src.mkdir(parents=True)
         (src / "config").mkdir()
         binary = b"MZ" + bytes(58) + bytes([64, 0, 0, 0]) + b"PE\0\0\x64\x86"
+        binary += bytes([1, 0]) + bytes(16)
+        binary += bytes(16) + bytes([4,0,0,0,128,0,0,0]) + bytes(16) + b"test"
+        (src / "terminal64.exe").write_bytes(binary[:-1])
+        with self.assertRaises(ValueError):
+            provision(self.root)
         (src / "terminal64.exe").write_bytes(binary)
         provision(self.root)
         (self.root / "Prop/new").touch()
