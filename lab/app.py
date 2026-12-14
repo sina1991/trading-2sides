@@ -37,6 +37,8 @@ def create(lab, token, operator=None):
     app.config["MAX_CONTENT_LENGTH"] = 8192
     direct = getattr(lab, "direct", False) is True
     app.jinja_env.globals["direct"] = direct
+    probe = getattr(lab, "probe", False) is True
+    app.jinja_env.globals["probe"] = probe
     csrf = secrets.token_urlsafe(32)
 
     @app.before_request
@@ -114,6 +116,8 @@ def create(lab, token, operator=None):
             f = request.form
             try:
                 action = f["action"]
+                if probe and action not in ("register", "test"):
+                    abort(403)
                 if action == "register":
                     lab.register(i, f["role"], f["login"], f["server"], f["password"])
                 elif action == "test":

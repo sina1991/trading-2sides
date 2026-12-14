@@ -11,6 +11,9 @@ HPR_SHA = "87f9ba7dbbe0a5b070a27a8097a15f9e0c18f878"
 
 
 def chart():
+    if os.getenv("TWOSIDES_SIGNAL") == "immediate":
+        from . import immediate
+        return immediate.chart()
     # Trusted local HPR Test, never forward an operator header through redirects.
     conn = http.client.HTTPConnection(
         "127.0.0.1", int(os.environ["HPR_TEST_PORT"]), timeout=4

@@ -1,0 +1,88 @@
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from cryptography.fernet import Fernet
+from lab import immediate, feeds, probe, mt5_worker
+from lab.app import create
+from scripts.portable import provision
+from test_direct import Terminal
+
+
+class Headless(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.rows = [
+            dict(openTime=f"1970-01-01T00:0{i}:00Z", open=o, high=h, low=l,
+                 close=c, isOpen=False)
+            for i, (o, h, l, c) in enumerate(
+                [(100, 101, 99, 100), (100, 106, 100, 105), (105, 107, 104, 106)], 7
+            )
+        ]
+
+    def test_exact_signal(self):
+        result = immediate.build(self.rows[::-1], 600)
+        self.assertEqual(feeds.signal(result, 601), (600, "BUY"))
+        self.rows[1]["close"] = 102
+        self.assertFalse(immediate.build(self.rows, 600)["events"])
+
+    def test_reject_stale_future_missing_open_duplicates(self):
+        for rows, now in [(self.rows, 660), (self.rows, 599), (self.rows[1:], 600),
+                          (self.rows * 2, 600), (self.rows + [dict(self.rows[2], openTime="1970-01-01T00:11:00Z")], 600),
+                          (self.rows[:-1]+[dict(self.rows[-1], isOpen=True)], 600)]:
+            with self.assertRaises(ValueError):
+                immediate.build(rows, now)
+
+    def test_live_candle_ignored(self):
+        rows = self.rows + [dict(self.rows[-1], isOpen=True, openTime="1970-01-01T00:10:00Z")]
+        self.assertEqual(immediate.build(rows, 620), immediate.build(self.rows, 620))
+
+    def test_portable(self):
+        src = self.root / "Program Files/MetaTrader 5"
+        src.mkdir(parents=True)
+        (src / "config").mkdir()
+        binary = b"MZ" + bytes(58) + bytes([64, 0, 0, 0]) + b"PE\0\0\x64\x86"
+        (src / "terminal64.exe").write_bytes(binary)
+        provision(self.root)
+        (self.root / "Prop/new").touch()
+        provision(self.root)
+        self.assertTrue((self.root / "Prop/new").exists())
+        self.assertFalse((self.root / "Personal/new").exists())
+        self.assertFalse((self.root / "Prop/config").exists())
+        (self.root / "Personal/terminal64.exe").write_bytes(b"MZ")
+        with self.assertRaises(ValueError):
+            provision(self.root)
+
+    def test_probe_only(self):
+        runtime = probe.Probe(self.root / "db", Fernet.generate_key())
+        self.addCleanup(runtime.db.close)
+        term = Terminal(11, 0)
+        term.t.tradeapi_disabled = True
+        runtime.register(1, "prop", "11", "Broker", "fixture")
+        with patch.object(probe, "call", side_effect=lambda i,r,c,op,p: mt5_worker.run(term, "test", c, op, p)) as m:
+            self.assertTrue(runtime.test(1, "prop"))
+            self.assertEqual(m.call_args.args[3], "probe")
+            term.a.login = 22
+            self.assertFalse(runtime.test(1, "prop"))
+            with self.assertRaises(ValueError):
+                probe.observe(1, "prop", {}, "open", {})
+            with self.assertRaises(ValueError):
+                runtime.start(1, {}, "2026-01-01")
+            runtime.step(1)
+            self.assertEqual(term.sent, [])
+
+    def test_probe_post(self):
+        runtime = probe.Probe(self.root / "db", Fernet.generate_key())
+        self.addCleanup(runtime.db.close)
+        client = create(runtime, "abcdefghijklmnopqrstuvwxy").test_client()
+        args = dict(base_url="http://127.0.0.1:8792", auth=("operator", "abcdefghijklmnopqrstuvwxy"))
+        page = client.get("/phase/1", **args)
+        self.assertEqual(page.status_code, 200)
+        self.assertNotIn("name=execute", page.text)
+        csrf = re.search('name=csrf value="([^"]+)"', page.text)[1]
+        resp = client.post("/phase/1", **args, data=dict(action="start", csrf=csrf, execute="broker"),
+                           headers={"Origin":args["base_url"]})
+        self.assertEqual(resp.status_code, 403)

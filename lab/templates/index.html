@@ -12,7 +12,9 @@ section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf
 </style>
 {% macro hidden(action,role='') %}<input type=hidden name=csrf value="{{csrf}}"><input type=hidden name=action value="{{action}}"><input type=hidden name=role value="{{role}}">{% endmacro %}
 {% set labels={'setup':'آماده‌سازی','armed':'منتظر سیگنال','paired':'جفت باز','day_limit':'توقف تا روز بعد','review':'توقف برای بررسی','ended':'پایان فاز','passed':'پاس شد','exhausted':'اتمام موجودی شخصی'} %}
-{% if direct %}<header><strong dir=ltr>TWO SIDES / MT5</strong><strong style="color:#ffb59a">اجرای مستقیم سفارش نزد بروکر</strong></header>
+{% if probe %}<header><strong dir=ltr>TWO SIDES / MT5</strong><strong>فقط ثبت حساب و تست اتصال · ارسال سفارش غیرفعال است</strong></header>
+<p>اتصال موفق فقط هویت حساب و دریافت موجودی را تأیید می‌کند. مجوز معامله بررسی نمی‌شود. ترمینال‌های این نصب برای فاز اول آماده شده‌اند.</p>
+{% elif direct %}<header><strong dir=ltr>TWO SIDES / MT5</strong><strong style="color:#ffb59a">اجرای مستقیم سفارش نزد بروکر</strong></header>
 <p>شروع فاز به سیستم اجازه می‌دهد با هر سیگنال معتبر تا سقف پنج جفت معامله کند. حساب شخصی بدون SL و TP باز می‌شود. در قطعی یا توقف برنامه ممکن است پوزیشن شخصی باز بماند. وضعیت هر دو ترمینال را کنترل کنید.</p>
 {% else %}<header><strong dir=ltr>TWO SIDES / PAPER LAB</strong><small>MT5 فقط خواندنی · بدون ارسال سفارش</small></header>{% endif %}
 <h1>{{'فاز '+current|string if current else 'نمای کلی حساب‌ها'}}</h1>
@@ -38,7 +40,7 @@ section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf
 {% if not direct and role in s.pair %}{% set x=s.pair[role] %}<p>{{x.intent.side}} · {{x.intent.volume}} لات · {{x.result}}</p>SL {{x.intent.sl}} · TP {{x.intent.tp}}{% endif %}
 {% endif %}</article>{% endfor %}</div>
 {% if current %}
-{% if s.status=='setup' %}
+{% if s.status=='setup' and not probe %}
 <h3>تنظیمات اجرای فاز</h3><p>هر دو اتصال را قبل از شروع تست کنید. مبالغ برحسب ارز همان حساب است. TP پراپ تا هدف فاز محاسبه می‌شود.</p>
 <form method=post>{{hidden('start')}}
 {% for role,name in [('prop','پراپ'),('personal','شخصی')] %}

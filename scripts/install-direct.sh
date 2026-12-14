@@ -15,9 +15,13 @@ base=/var/lib/twosides-demo/.wine/drive_c
 for name in Prop/terminal64.exe Personal/terminal64.exe Python311/python.exe; do
     [[ -s $base/$name ]] || { echo "Missing $name in desktop Wine prefix"; exit 1; }
 done
+if grep -qx 'Environment=TWOSIDES_SIGNAL=immediate' "$dir/50-headless.conf" 2>/dev/null; then
+    "$app/venv/bin/python" -B -m lab.immediate
+else
 for key in HPR_TEST_PORT HPR_TEST_USER; do
     grep -Eq "^$key=.+" /etc/twosides-lab/hpr.env || { echo "Missing $key"; exit 1; }
 done
+fi
 # Ensure the new executable exists before selecting it.
 install -m644 lab/*.py "$app/lab/"
 install -m644 scripts/lab-launch.py "$app/"

@@ -13,17 +13,16 @@ def check(ok):
         raise ValueError("unconfirmed broker state")
 
 
-def account(mt, c):
+def account(mt, c, *, probe=False):
     info = mt.terminal_info()
     a = mt.account_info()
     if not info or not info.connected or not a:
         raise ConnectionError()
-    check(info.trade_allowed and not info.tradeapi_disabled)
+    if not probe:
+        check(info.trade_allowed and not info.tradeapi_disabled)
+        check(a.trade_allowed and a.trade_expert)
     check(
-        a
-        and a.trade_allowed
-        and a.trade_expert
-        and str(a.login) == c["login"]
+        str(a.login) == c["login"]
         and a.server == c["server"]
     )
     return a
@@ -174,12 +173,12 @@ def status(mt, p):
 
 
 def execute(mt, c, op, p):
-    a = account(mt, c)
+    a = account(mt, c, probe=op == "probe")
     if op == "ready":
         empty(mt)
         check(p["symbol"] and mt.symbol_select(p["symbol"], True))
         return {"state": "ready"}
-    if op == "snapshot":
+    if op in ("snapshot", "probe"):
         return dict(
             login=str(a.login),
             server=a.server,

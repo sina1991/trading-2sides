@@ -10,11 +10,12 @@ home = Path.home()
 
 
 def display():
+    desktop = "openbox" if os.getenv("TWOSIDES_HEADLESS") == "1" else "x11vnc"
     for process in Path("/proc").glob("[0-9]*"):
         try:
             if (
                 process.stat().st_uid != os.getuid()
-                or (process / "comm").read_text().strip() != "x11vnc"
+                or (process / "comm").read_text().strip() != desktop
             ):
                 continue
             env = dict(
@@ -38,7 +39,7 @@ def main():
             break
         time.sleep(1)
     if not desktop:
-        raise SystemExit("Missing x11vnc session")
+        raise SystemExit("Missing virtual display session")
     os.environ.update(desktop)
     keys = Path(os.environ["CREDENTIALS_DIRECTORY"])
     os.environ.update(
@@ -52,13 +53,14 @@ def main():
     )
     for role in ("Prop", "Personal"):
         os.environ["MT5_1_" + role.upper()] = f"C:\\{role}\\terminal64.exe"
+    entry = {"probe": "lab.probe", "direct": "lab.direct", "paper": "lab.app"}
     os.execv(
         sys.executable,
         [
             sys.executable,
             "-B",
             "-m",
-            "lab.direct" if os.environ.get("TWOSIDES_ENTRY") == "direct" else "lab.app",
+            entry[os.getenv("TWOSIDES_ENTRY", "paper")],
         ],
     )
 
