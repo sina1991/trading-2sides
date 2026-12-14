@@ -335,7 +335,7 @@ def execute(mt, c, op, p):
             if not a.trade_allowed or not a.trade_expert:
                 return dict(state="ACCOUNT_TRADING_DISABLED")
     else:
-        a = account(mt, c, probe=op == "probe")
+        a = account(mt, c, probe=op == "probe" or (op == "spec" and c.get("chain_demo")))
     if c.get("manual_demo"):
         if c.get("chain_demo"):
             check(p["symbol"] == "XAUUSD")
