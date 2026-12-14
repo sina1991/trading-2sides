@@ -6,6 +6,7 @@ from pathlib import Path
 from .app import main
 from .broker import Direct, run_snapshot
 from .engine import ROLES, require
+from . import phase_policy
 from .probe import observe, terminal_count
 
 
@@ -41,6 +42,72 @@ class Chain(Direct):
     def __init__(self, path, key, **kwargs):
         super().__init__(path, key, transport=kwargs.pop("transport", transport), **kwargs)
 
+    def request(self, i, s, r, op, p):
+        result = super().request(i,s,r,op,p)
+        if op == "check":
+            s.setdefault("preflights", {})[r] = {k:result[k] for k in ("state","stage","retcode") if k in result}
+            self.save(i,s,r+" preflight "+result["state"])
+        return result
+
+    def reconcile(self, i, release=False):
+        with self.lock[i]:
+            s = self.load(i)
+            require(s["status"] == "review")
+            rows = {}
+            for r in ROLES:
+                try:
+                    rows[r] = self.transport(i,r,s["accounts"][r],"inspect",{})
+                except Exception:
+                    rows[r] = dict(state="unknown")
+            empty = all(x.get("state")=="observed" and x.get("positions")==[] and x.get("pending")==0
+                        for x in rows.values())
+            previous = s.get("inspection",{}).get("empty") is True
+            s["inspection"] = dict(accounts=rows,empty=empty,checked=self.clock())
+            if release and previous and empty:
+                if not s.get("pair") and not s.get("closed"):
+                    s.update(status="setup",reason="",count=0,last=0)
+                    s.pop("preflights",None)
+                else:
+                    # An interrupted chain with attempted orders needs accounting review.
+                    # Never silently restart or discard confirmed fills.
+                    s["reason"] = "accounts empty; chain accounting requires review"
+            self.save(i,s,"broker inspection "+s["status"])
+
+    def market(self, i, s):
+        specs = [self.transport(i,r,s["accounts"][r],"spec",dict(symbol="XAUUSD")) for r in ROLES]
+        require(all(x["state"] == "spec" for x in specs) and specs[0]["day"] == specs[1]["day"])
+        return specs[0]
+
+    def start_auto(self, i):
+        with self.lock[i]:
+            s = self.load(i)
+            spec = self.market(i, s)
+            cfg = phase_policy.settings(i, spec["loss"])
+            self.start(i, cfg, spec["day"])
+            s = self.load(i)
+            s["automatic_policy"] = True
+            s["market_checked"] = self.clock()
+            self.save(i, s, "simulator policy applied; broker day automatic")
+
+    def public(self, i):
+        data = super().public(i)
+        data["policy"] = dict(prop_volume=phase_policy.PROP_VOLUME,
+                              personal_volume=phase_policy.settings(i,120)["personal"]["volume"],
+                              distance=phase_policy.STOP_DISTANCE,
+                              target_percent=phase_policy.TARGET_PERCENT[i])
+        closed = data.get("closed", [])
+        data["chain_rows"] = [
+            dict(number=n+1, result="L" if pair["prop"]["net"] < 0 else "W",
+                 prop_net=pair["prop"]["net"], personal_net=pair["personal"]["net"],
+                 day=pair.get("day", "—"))
+            for n,pair in enumerate(closed)]
+        data["path"] = "".join(row["result"] for row in data["chain_rows"])
+        data["next_position"] = min(data["count"]+1, 5)
+        data["required_tp"] = round(max(0,data.get("target",0)-data.get("quotes",{}).get("prop",{}).get("balance",data.get("base",0))),2)
+        data["project_net"] = round(data.get("personal_pnl",0)-phase_policy.PREVIOUS_COST[i]+(
+            data.get("pnl",0)*phase_policy.PAYOUT_PERCENT[i]/100 if data["status"]=="passed" else 0),2)
+        return data
+
     def step(self, i, source=None):
         with self.lock[i]:
             s = self.load(i)
@@ -51,6 +118,22 @@ class Chain(Direct):
                             self.check(i, s, r)
                         self.save(i, s)
                 return
+        with self.lock[i]:
+            s = self.load(i)
+            if s.get("automatic_policy") and s["status"] in ("armed","day_limit"):
+                if self.clock()-s.get("market_checked",0) >= 15:
+                    try:
+                        spec = self.market(i, s)
+                        require(spec["day"] >= s["day"])
+                        s["market_checked"] = self.clock()
+                        self.save(i,s)
+                        if spec["day"] > s["day"]:
+                            self.next_day(i,spec["day"])
+                    except Exception:
+                        self.halt(i,s,"broker day unavailable or inconsistent")
+                        return
+                if self.load(i)["status"] == "day_limit":
+                    return
         return super().step(i, source)
 
     def start(self, i, settings, day):
@@ -63,7 +146,7 @@ class Chain(Direct):
         with self.lock[i]:
             s = self.load(i)
             require(self.refresh(i, s))
-            require(0 < float(settings["prop"]["sl"]) <= s["quotes"]["prop"]["balance"] * .02)
+            require(0 < float(settings["prop"]["sl"]) <= round(s["quotes"]["prop"]["balance"] * .02,2))
             super().start(i, settings, day)
 
 

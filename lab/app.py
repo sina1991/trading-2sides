@@ -43,7 +43,7 @@ def create(lab, token, operator=None):
     app.jinja_env.globals["monitor"] = monitor
     manual = monitor and getattr(lab, "manual", False) is True
     app.jinja_env.globals["manual"] = manual
-    app.jinja_env.globals["chain"] = getattr(lab, "chain", False)
+    app.jinja_env.globals["chain"] = getattr(lab, "chain", False) is True
     from .version import VERSION
     app.jinja_env.globals["lab_version"] = VERSION
     csrf = secrets.token_urlsafe(32)
@@ -147,6 +147,11 @@ def create(lab, token, operator=None):
                     else:
                         lab.close_pair(f["id"])
                     return redirect(request.path, 303)
+                if getattr(lab, "chain", False) is True and action in ("chain_inspect","chain_release"):
+                    if f.get("confirm") != "demo":
+                        abort(400)
+                    lab.reconcile(i,release=action=="chain_release")
+                    return redirect(request.path,303)
                 if monitor and action in ("monitor_on", "monitor_off"):
                     lab.toggle(i, action == "monitor_on", f["ticket"])
                     return redirect(request.path, 303)
@@ -162,6 +167,9 @@ def create(lab, token, operator=None):
                 elif action == "start":
                     if direct and f.get("execute") != "broker":
                         abort(400)
+                    if getattr(lab, "chain", False) is True:
+                        lab.start_auto(i)
+                        return redirect(request.path, 303)
                     settings = {
                         r: {
                             k[len(r) + 1 :]: v

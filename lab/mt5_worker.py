@@ -4,6 +4,7 @@ import json
 import math
 import sys
 import time
+from datetime import datetime, timezone
 
 MAGIC = 20301991
 
@@ -332,10 +333,25 @@ def execute(mt, c, op, p):
     if c.get("manual_demo"):
         if c.get("chain_demo"):
             check(p["symbol"] == "XAUUSD")
-            if op != "ready":
+            if op not in ("ready", "spec"):
                 check(p["role"] == c["role"] and math.isfinite(p["volume"]) and p["volume"] > 0)
         else:
             check(p["symbol"] == "XAUUSD" and p["volume"] == 0.01 and p["role"] == c["role"])
+    if op == "spec" and c.get("chain_demo"):
+        check(mt.symbol_select(p["symbol"], True))
+        report = {}
+        tick = quote(mt, p["symbol"], report, True)
+        meta = mt.symbol_info(p["symbol"])
+        check(meta and meta.trade_tick_size > 0)
+        check(abs(1.5 / meta.trade_tick_size-round(1.5 / meta.trade_tick_size)) < 1e-6)
+        losses = [abs(mt.order_calc_profit(kind, p["symbol"], .8, entry,
+                                          entry + sign * 1.5))
+                  for kind,entry,sign in ((mt.ORDER_TYPE_BUY,tick.ask,-1),
+                                          (mt.ORDER_TYPE_SELL,tick.bid,1))]
+        check(all(math.isfinite(x) and x > 0 for x in losses))
+        check(abs(losses[0]-losses[1]) < .005)
+        return dict(state="spec", day=datetime.fromtimestamp(tick.time, timezone.utc).date().isoformat(),
+                    loss=round(losses[0],2), tick_size=meta.trade_tick_size)
     if op == "ready":
         empty(mt)
         check(p["symbol"] and mt.symbol_select(p["symbol"], True))
@@ -362,7 +378,14 @@ def execute(mt, c, op, p):
         pos = position(mt, p)
         if pos is None:
             return status(mt, p)
-    request = prepare(mt, p, pos, demo=c.get("manual_demo") is True)
+    report = {}
+    try:
+        request = prepare(mt, p, pos, report=report, demo=c.get("manual_demo") is True)
+    except ValueError:
+        if c.get("chain_demo") and op == "check":
+            return dict(state="blocked", stage=report.get("stage","UNKNOWN"),
+                        retcode=report.get("retcode"))
+        raise
     if op == "check":
         return dict(state="ready")
     account(mt, c)

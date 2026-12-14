@@ -246,10 +246,12 @@ class Direct(Lab):
 
     def enter(self, i, s, stamp, side):
         require(s["count"] < 5 and s["losses"] < 2)
-        s.update(last=stamp, pair={}, count=s["count"] + 1)
+        s.update(last=stamp, pair={})
         for r in ROLES:
             p = self.intent(i, s, r, OPPOSITE[side] if r == "prop" else side)
             require(self.request(i, s, r, "check", p)["state"] == "ready")
+        s["count"] += 1
+        self.save(i, s, "preflights ready")
         for r in ROLES:
             if r == "personal":
                 prop = s["pair"]["prop"]["receipt"]
@@ -355,6 +357,7 @@ class Direct(Lab):
             state = "day_limit"
         else:
             state = "armed"
+        pair["day"] = s["day"]
         s.setdefault("closed", []).append(pair)
         s.update(status=state, pair={}, armed_at=self.clock())
         self.save(i, s, "verified close " + reason)

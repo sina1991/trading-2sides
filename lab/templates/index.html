@@ -8,7 +8,7 @@ article,fieldset{min-width:0;flex:1 1 310px;background:#142337;border:1px solid 
 label{flex:1 1 130px;min-width:0}input,select{width:100%;direction:ltr;background:#091828;color:inherit;border:1px solid #456080}
 button,a,input,select{padding:9px;border-radius:9px;font:inherit}button,a{background:#204259;color:#ecfaff;border:none;cursor:pointer;text-decoration:none}
 .active,button{background:#6ce3c6;color:#10273a}button.stop{background:#ffa495}form{margin:12px 0}
-.grid{gap:16px}article{box-shadow:0 6px 20px #0002}section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf}b{color:#78e6d0}bdi{overflow-wrap:anywhere}input[type=checkbox]{width:auto}h2,h3{margin:10px 0}details{margin-top:14px}
+.grid{gap:16px}article{box-shadow:0 6px 20px #0002}section{margin:26px 0;border-top:1px solid #334661}table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid #334661;text-align:center}p,small,summary{color:#b4cadf}b{color:#78e6d0}bdi{overflow-wrap:anywhere}input[type=checkbox]{width:auto}h2,h3{margin:10px 0}details{margin-top:14px}
 </style>
 {% macro hidden(action,role='') %}<input type=hidden name=csrf value="{{csrf}}"><input type=hidden name=action value="{{action}}"><input type=hidden name=role value="{{role}}">{% endmacro %}
 {% set labels={'setup':'آماده‌سازی','armed':'منتظر سیگنال','paired':'جفت باز','day_limit':'توقف تا روز بعد','review':'توقف برای بررسی','ended':'پایان فاز','passed':'پاس شد','exhausted':'اتمام موجودی شخصی'} %}
@@ -38,6 +38,7 @@ button,a,input,select{padding:9px;border-radius:9px;font:inherit}button,a{backgr
 <form method=post>{{hidden('monitor_off' if s.monitoring else 'monitor_on')}}<input type=hidden name=ticket value="{{s.ticket}}"><button>{{'توقف پایش خودکار' if s.monitoring else 'فعال‌سازی پایش دائمی دو حساب'}}</button></form>
 {% elif s.polling and not s.monitoring %}<p>در انتظار پایان بررسی جاری</p>{% endif %}
 {% endif %}
+{% if chain %}{% include 'chain.html' %}{% endif %}
 {% if s.testing %}<p>تست اتصال در حال اجراست. نتیجه خودکار نمایش داده می‌شود.</p>{% endif %}
 {% if direct and s.status=='review' %}<p style="color:#ffb59a">سفارش جدید مسدود شد. ممکن است پوزیشن باز وجود داشته باشد. هر دو حساب و تاریخچه را در MT5 بررسی کنید.</p>{% endif %}
 {% if s.exit_only and s.status=='paired' %}<p>ورود جدید مسدود است. فقط وضعیت خروج جفت پیگیری می‌شود. هر دو ترمینال را بررسی کنید.</p>{% endif %}
@@ -71,16 +72,17 @@ button,a,input,select{padding:9px;border-radius:9px;font:inherit}button,a{backgr
 {% endif %}</article>{% endfor %}</div>
 {% if current %}
 {% if s.status=='setup' and not probe %}
-<h3>تنظیمات اجرای فاز</h3><p>هدف سود {{[8,5,6][i-1]}}٪ از موجودی شروع همین فاز محاسبه می‌شود. سود هدف پس از هر باخت به‌روز می‌شود. روز بروکر را مطابق تاریخ ترمینال وارد کنید.</p><p>هر دو اتصال را قبل از شروع تست کنید. مبالغ برحسب ارز همان حساب است. TP پراپ تا هدف فاز محاسبه می‌شود.</p>
+<h3>{{'شروع خودکار طبق معماری شبیه‌ساز' if chain else 'تنظیمات اجرای فاز'}}</h3><p>هدف سود {{[8,5,6][i-1]}}٪ از موجودی شروع همین فاز محاسبه می‌شود. سود هدف پس از هر باخت به‌روز می‌شود. روز بروکر در شروع خودکار تعیین می‌شود.</p><p>هر دو اتصال را قبل از شروع تست کنید. مبالغ برحسب ارز همان حساب است. TP پراپ تا هدف فاز محاسبه می‌شود.</p>
 <form method=post>{{hidden('start')}}
+{% if not chain %}
 {% for role,name in [('prop','پراپ'),('personal','شخصی')] %}
 <fieldset><legend>{{name}}</legend>
 {% for k,label in [('symbol','نماد'),('volume','حجم لات'),('sl','حد ضرر مبلغی'),('tp','حد سود مبلغی'),('deviation','انحراف مجاز به پوینت')] %}
 {% if (k!='tp' or role=='personal') and not (direct and role=='personal' and k in ['sl','tp']) %}<label>{{label}}<input required name="{{role}}_{{k}}" {% if k!='symbol' %}type=number min=0 step="{{'1' if k=='deviation' else 'any'}}"{% endif %}></label>{% endif %}{% endfor %}</fieldset>{% endfor %}
-<label>روز بروکر<input name=day type=date required></label>{% if direct %}<button class=stop name=execute value=broker>شروع فاز و ارسال خودکار سفارش به بروکر</button>{% else %}<button>شروع فاز آزمایشی</button>{% endif %}</form>
+<label>روز بروکر<input name=day type=date required></label>{% else %}<p>مقادیر از معماری شبیه‌ساز و مشخصات بروکر محاسبه می‌شوند. تاریخ و تغییر روز خودکار است.</p>{% endif %}{% if direct %}<button class=stop name=execute value=broker>شروع فاز و ارسال خودکار سفارش به بروکر</button>{% else %}<button>شروع فاز آزمایشی</button>{% endif %}</form>
 {% endif %}
 {% if s.status in ['armed','paired','day_limit'] %}<form method=post>{{hidden('stop')}}<button class=stop>توقف و ارجاع به بررسی</button><a href="{{url_for('phase',i=i)}}">تازه‌سازی</a></form>{% endif %}
-{% if s.status in ['armed','day_limit'] %}<form method=post>{{hidden('next')}}<label>تأیید شروع روز بعد بروکر<input type=date name=day required></label><button>ثبت روز جدید</button></form>{% endif %}
+{% if not chain and s.status in ['armed','day_limit'] %}<form method=post>{{hidden('next')}}<label>تأیید شروع روز بعد بروکر<input type=date name=day required></label><button>ثبت روز جدید</button></form>{% endif %}
 {% if not direct and s.status=='paired' %}
 <form method=post>{{hidden('settle')}}<input type=hidden name=id value="{{s.pair.prop.intent.id}}">
 <label>خروج پراپ<select name=outcome required><option value="">انتخاب</option><option>W</option><option>L</option></select></label>

@@ -130,3 +130,58 @@ class ChainTests(unittest.TestCase):
             self.assertIn("شروع فاز و ارسال خودکار سفارش",page)
             self.assertNotIn("name=personal_sl",page)
             self.assertNotIn("name=personal_tp",page)
+
+    def test_simulator_defaults_and_automatic_day_rollover(self):
+        for i,volume in ((1,.1),(2,.18),(3,.27)):
+            self.lab.start_auto(i)
+            s=self.lab.load(i)
+            self.assertEqual(s["settings"]["prop"]["volume"],.8)
+            self.assertEqual(s["settings"]["prop"]["sl"],120)
+            self.assertEqual(s["settings"]["personal"]["volume"],volume)
+            self.assertEqual(s["day"],"1970-01-01")
+        self.now=600
+        for n in (1,2):
+            s=self.step(1)
+            self.assertEqual(s["status"],"paired")
+            self.mt[1,"prop"].exit(4,-120)
+            s=self.step(1)
+            self.now+=60
+        self.assertEqual(s["status"],"day_limit")
+        self.assertEqual(self.lab.public(1)["path"],"LL")
+        self.lab.step(1)
+        self.assertEqual(self.lab.load(1)["status"],"day_limit")
+        self.now+=86400
+        self.lab.step(1)
+        s=self.lab.load(1)
+        self.assertEqual((s["status"],s["losses"],s["day"]),("armed",0,"1970-01-02"))
+        self.now+=60
+        s=self.step(1)
+        self.assertEqual(s["status"],"paired")
+        self.assertEqual(s["pair"]["prop"]["intent"]["tp"],720)
+
+    def test_preflight_failure_count_and_safe_reconciliation(self):
+        self.lab.start_auto(1)
+        self.mt[1,"personal"].problem="check"
+        self.now=600
+        s=self.step(1)
+        self.assertEqual((s["status"],s["count"]),("review",0))
+        self.assertEqual(s["preflights"]["personal"]["stage"],"ORDER_CHECK")
+        self.assertEqual(s["preflights"]["personal"]["retcode"],1)
+        self.assertFalse(any(mt.sent for mt in self.mt.values()))
+        self.lab.reconcile(1)
+        self.lab.reconcile(1,release=True)
+        self.assertEqual(self.lab.load(1)["status"],"setup")
+
+    def test_auto_form_and_overview_waiting_state(self):
+        self.lab.start_auto(1)
+        s=self.lab.load(1)
+        s.update(status="day_limit",losses=2)
+        self.lab.save(1,s)
+        client=create(self.lab,"fixture").test_client()
+        args=dict(base_url="http://127.0.0.1:8792",auth=("operator","fixture"))
+        overview=client.get("/",**args).text
+        self.assertIn("پس از تغییر روز بروکر",overview)
+        page=client.get("/phase/2",**args).text
+        self.assertNotIn("name=day",page)
+        self.assertNotIn("name=prop_volume",page)
+        self.assertNotIn("name=prop_sl",page)

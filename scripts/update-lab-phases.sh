@@ -20,6 +20,8 @@ try:
     r=c.getresponse()
     page=r.read(262144).decode()
     if r.status!=200: raise SystemExit("Local dashboard unavailable")
+    if any(marker in page for marker in ("منتظر سیگنال","جفت باز","توقف تا روز بعد")):
+        raise SystemExit("A phase is active. Stop and inspect before updating.")
     trials=re.findall(r"<bdi>[^<]+ · (?:BUY|SELL) · ([a-z]+) · ",page)
     if not trials or trials[0] not in ("closed","reconciled","blocked"):
         raise SystemExit("Finish and verify the current manual trial before update")

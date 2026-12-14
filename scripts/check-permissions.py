@@ -418,8 +418,8 @@ def main():
     pid = subprocess.check_output(["systemctl", "show", "-p", "MainPID", "--value",
                                    "twosides-lab"], text=True).strip()
     proc = Path("/proc") / pid
-    if not pid.isdecimal() or pid == "0" or b"lab.probe" not in (proc/"cmdline").read_bytes().split(b"\0"):
-        raise SystemExit("Expected running lab.probe")
+    if not pid.isdecimal() or pid == "0" or not {b"lab.probe", b"lab.chain"}.intersection((proc/"cmdline").read_bytes().split(b"\0")):
+        raise SystemExit("Expected running lab.probe or lab.chain")
     if sys.argv[1:] == ["--recover-review"]:
         require_review()
     names = {"DISPLAY", "XAUTHORITY", "WINEPREFIX", "MT5_1_PROP", "MT5_1_PERSONAL",
