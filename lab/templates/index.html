@@ -1,5 +1,5 @@
 <!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-{% if chain and current and (phases[current].status in ('armed','paired','day_limit') or (phases[current].status=='setup' and phases[current].preparing)) %}<meta http-equiv=refresh content=10>{% elif monitor and not trial_form and current and (phases[current].monitoring or phases[current].polling) %}<meta http-equiv="refresh" content="5">{% elif probe and current and phases[current].testing %}<meta http-equiv="refresh" content="3">{% elif not current %}<meta http-equiv="refresh" content="15">{% endif %}
+{% if chain and current and (phases[current].status in ('armed','paired','day_limit','review') or (phases[current].status=='setup' and phases[current].preparing)) %}<meta http-equiv=refresh content=10>{% elif monitor and not trial_form and current and (phases[current].monitoring or phases[current].polling) %}<meta http-equiv="refresh" content="5">{% elif probe and current and phases[current].testing %}<meta http-equiv="refresh" content="3">{% elif not current %}<meta http-equiv="refresh" content="15">{% endif %}
 <title>Two Sides | مدیریت فازها</title>
 <style>
 *{box-sizing:border-box}body{max-width:1060px;margin:3vw auto;padding:14px;background:#0b1524;color:#edf4ff;font:15px/1.9 Tahoma,sans-serif}
@@ -46,7 +46,7 @@ button,a,input,select{padding:9px;border-radius:9px;font:inherit}button,a{backgr
 {% if s.target %}<p>هدف پراپ {{s.target}} · تغییر پراپ {{s.pnl}} · شخصی {{s.personal_pnl}} · روز {{s.day}} · باخت امروز {{s.losses}}</p>{% endif %}
 {% if not current %}
 <p><a href="{{url_for('phase',i=i)}}">مدیریت حساب‌ها و تنظیمات فاز {{i}}</a>
- · پایش {{'فعال' if s.monitoring else 'متوقف'}} · اتصال {{s.quotes.values()|selectattr('connected')|list|length}} از ۲</p>
+{% if not chain %} · پایش {{'فعال' if s.monitoring else 'متوقف'}}{% endif %} · اتصال {{s.quotes.values()|selectattr('connected')|list|length}} از ۲</p>
 {% if s.target %}<p>هدف موجودی پراپ {{s.target}} · سود باقی‌مانده {{s.target - s.quotes.get('prop',{}).get('balance',s.base|default(0))}}</p>{% endif %}
 {% endif %}
 <div class=grid>
@@ -64,7 +64,7 @@ button,a,input,select{padding:9px;border-radius:9px;font:inherit}button,a{backgr
 {% elif role in s.polling %}<small>در حال دریافت اطلاعات بروکر</small>{% endif %}
 {% if monitor and q and q.connected %}<p>خواندن موفق پیاپی {{q.samples}}</p>{% endif %}
 {% endif %}
-{% if current and not trial_form and not s.testing and not s.monitoring and not s.polling %}
+{% if current and not trial_form and not s.testing and (chain or not s.monitoring) and not s.polling %}
 {% if s.status=='setup' %}<details {{'open' if not a}}><summary>{{'جایگزینی حساب' if a else 'ثبت حساب'}}</summary>
 <form method=post autocomplete=off>{{hidden('register',role)}}<label>شماره حساب<input name=login inputmode=numeric required></label><label>سرور بروکر<input name=server required></label><label>{{"رمز معاملاتی MT5" if direct else "رمز Investor"}}<input type=password name=password autocomplete=new-password required></label><button>ثبت حساب</button></form></details>{% endif %}
 {% if not chain and a and (not direct or s.status=='setup') %}<form method=post>{{hidden('test',role)}}{% if probe %}<input type=hidden name=ticket value="{{s.ticket}}">{% endif %}<button>تست اتصال {{name}}</button>{% if probe %}<button name=mode value=session>خواندن موجودی از ترمینال باز</button>{% endif %}</form>{% endif %}

@@ -313,12 +313,14 @@ class ChainTests(unittest.TestCase):
         original = mt.history_deals_get
         def history(position=None, ticket=None):
             if ticket is not None:
-                return tuple(d for d in mt.history if getattr(d,"ticket",None) == ticket)
+                return tuple(d for d in mt.history if getattr(d,"order",None) == ticket)
             return original(position)
         mt.history_deals_get = history
         def stop():
             mt.history[0].type = mt.pos.type
             mt.exit(mt.DEAL_REASON_SL,-120)
+            mt.history[0].time_msc = mt.history[1].time_msc - 5
+            mt.history[1].type = 1 - mt.history[0].type
         mt.after = stop
         self.start(1)
         self.step(1)
@@ -359,3 +361,124 @@ class ChainTests(unittest.TestCase):
         self.assertFalse(self.lab.check_margin(1))
         self.assertEqual(self.lab.load(1)["margin_report"]["rows"][0]["stage"],"PERMISSIONS")
         self.assertFalse(any(m.sent for m in self.mt.values()))
+
+    def reboot(self):
+        self.lab = Chain(self.path,self.key,transport=self.call,clock=lambda:self.now)
+        self.addCleanup(self.lab.db.close)
+
+    def test_restart_active(self):
+        self.start(1)
+        self.reboot()
+        self.assertEqual(self.step(1)["status"],"review")
+        self.assertFalse(any(mt.sent for mt in self.mt.values()))
+
+    def test_restart_pair_exit_only(self):
+        self.start(1)
+        self.assertEqual(self.step(1)["status"],"paired")
+        self.reboot()
+        self.assertTrue(self.step(1)["exit_only"])
+        self.mt[1,"prop"].exit(4,-120)
+        s = self.step(1)
+        self.assertEqual((s["status"],s["losses"],s["pnl"]),("review",1,-120))
+        self.reboot()
+        self.step(1)
+        self.assertEqual([len(self.mt[1,r].sent) for r in ("prop","personal")],[1,2])
+
+    def test_restart_pending_never_replay(self):
+        self.start(1)
+        s = self.lab.load(1)
+        s.update(status="prop_pending",count=1,pair={"prop":{"intent":{}}})
+        self.lab.save(1,s)
+        self.reboot()
+        self.assertEqual(self.step(1)["status"],"review")
+        self.lab.reconcile(1,release=True)
+        self.assertEqual(self.lab.load(1)["status"],"review")
+        self.assertFalse(any(mt.sent for mt in self.mt.values()))
+
+    def test_demo8_recovery_and_overview(self):
+        mt = self.stopped_before_confirmation()
+        s = self.lab.load(1)
+        ack = s["pair"]["prop"]["open"]
+        for k in list(ack):
+            if k not in ("code","order_id","deal","position","volume"):
+                del ack[k]
+        self.assertNotEqual(ack["deal"],ack["order_id"])
+        s.update(base=6049.07,target=6533.0,personal_base=200)
+        s["pair"]["prop"]["intent"]["balance"] = 6049.07
+        mt.a.balance = 5929.07
+        self.mt[1,"personal"].a.balance = 200
+        self.lab.save(1,s)
+        self.reboot()
+        self.lab.reconcile(1)
+        self.reboot()
+        self.lab.reconcile(1)
+        s=self.lab.public(1)
+        self.assertEqual((s["path"],s["required_tp"],s["losses"],s["count"]),("L",603.93,1,1))
+        client=create(self.lab,"fixture").test_client()
+        for url in ("/","/phase/1"):
+            page=client.get(url,base_url="http://127.0.0.1:8792",auth=("operator","fixture"))
+            self.assertEqual(page.status_code,200)
+            self.assertIn("603.93",page.text)
+            self.assertEqual("chain_resume" in page.text, url!="/")
+        self.assertFalse(self.mt[1,"personal"].sent)
+
+    def test_conflicting_exit_never_accounted(self):
+        mt = self.stopped_before_confirmation()
+        mt.history[-1].type = mt.history[0].type
+        self.lab.reconcile(1)
+        self.assertFalse(self.lab.load(1).get("closed"))
+
+    def test_binding_failure_keeps_previous(self):
+        self.lab.transport = transport
+        with patch.object(self.lab,"bind",side_effect=TimeoutError()):
+            self.lab.register(2,"personal","999","MetaQuotes-Demo","test")
+        s=self.lab.load(2)
+        self.assertEqual(s["accounts"]["personal"]["login"],"202")
+        self.assertTrue(s["binding_error"])
+        with self.assertRaises(ValueError):
+            self.lab.start_auto(2)
+
+    def test_restart_after_loss_resume_keeps_target(self):
+        self.start(1)
+        self.step(1)
+        self.mt[1,"prop"].exit(4,-120)
+        self.assertEqual(self.step(1)["status"],"armed")
+        self.reboot()
+        self.assertEqual(self.step(1)["status"],"review")
+        self.lab.resume_reconciled(1)
+        self.assertEqual(self.lab.public(1)["required_tp"],600)
+        self.assertEqual(self.step(1)["count"],1)
+        self.assertEqual(len(self.mt[1,"prop"].sent),1)
+
+    def test_missing_history_no_reset(self):
+        mt = self.stopped_before_confirmation()
+        mt.history_deals_get = lambda **kwargs: ()
+        self.lab.reconcile(1,release=True)
+        s=self.lab.load(1)
+        self.assertEqual(s["recovery_error"],"ORDER_HISTORY_MISSING")
+        self.assertEqual(s["status"],"review")
+        self.assertEqual(s["count"],1)
+        self.assertTrue(s["pair"])
+
+    def test_bind_worker_checks_session_and_exposure(self):
+        import runpy,sys
+        mt=self.mt[2,"prop"]
+        mt.t.path=r"C:\Phase2Prop"
+        with patch.dict(sys.modules,MetaTrader5=mt):
+            bind=runpy.run_path(str(Path(__file__).resolve().parents[1]/"lab/bind_demo.py"))["run"]
+        attempts=[]
+        def login(number,**kwargs):
+            attempts.append(number)
+            mt.a.login=number
+            return True
+        mt.login=login
+        old=hashlib.sha256(b"201").hexdigest()
+        c=dict(login="333",server="MetaQuotes-Demo",password="test")
+        path=mt.t.path+r"\terminal64.exe"
+        mt.pos=object()
+        self.assertEqual(bind(path,old,c,True),"EXPOSURE_OR_UNKNOWN")
+        self.assertFalse(attempts)
+        mt.pos=None
+        self.assertEqual(bind(path,old,c,True),"OK")
+        self.assertEqual(attempts,[333])
+        self.assertFalse(mt.sent)

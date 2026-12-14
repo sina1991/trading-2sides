@@ -220,7 +220,7 @@ class Direct(Lab):
         ack = self.request(i, s, r, op, p)
         s["pair"][r][op] = {
             k: ack[k]
-            for k in ("code", "order_id", "deal", "position", "volume", "reason", "attempts", "confirm_ms", "price", "sent_ms", "stop_price", "target_price")
+            for k in ("code", "order_id", "deal", "position", "volume", "reason", "attempts", "duration_ms", "entry_ms", "evidence", "confirm_ms", "price", "sent_ms", "stop_price", "target_price")
             if k in ack
         }
         require(ack["state"] in ("filled", "partial", "unconfirmed", "open", "closed"))
@@ -295,9 +295,15 @@ class Direct(Lab):
                 s["reason"] = "status unavailable: exit monitoring only"
                 self.save(i, s, s["reason"])
             return
+        for role, observation in zip(ROLES, (prop, personal)):
+            pair[role]["observation"] = observation
         if prop["state"] == "open":
             s["stage"] = "personal closed first"
             require(personal["state"] == "open")
+            s["stage"] = "monitoring"
+            if self.clock()-s.get("observed_at",0) >= 5:
+                s["observed_at"] = self.clock()
+                self.save(i,s)
             if self.clock() - min(s["quotes"][r]["checked"] for r in ROLES) >= 15:
                 ok = [self.check(i, s, r) for r in ROLES]
                 if not all(ok):
@@ -312,9 +318,7 @@ class Direct(Lab):
                 i, s, "personal", "close", pair["personal"]["receipt"]
             )
         require(personal["state"] == "closed")
-        if s.get("exit_only"):
-            self.halt(i, s, "exit confirmed after interruption")
-            return
+        pair["personal"]["observation"] = personal
         s["stage"] = "exit chronology"
         require(personal["closed_at"] >= prop["closed_at"])
         s["stage"] = "balance reconciliation"
@@ -362,6 +366,9 @@ class Direct(Lab):
         pair["day"] = s["day"]
         s.setdefault("closed", []).append(pair)
         s.update(status=state, pair={}, armed_at=self.clock())
+        if s.get("exit_only"):
+            self.halt(i, s, "exit confirmed after interruption")
+            return
         self.save(i, s, "verified close " + reason)
 
     def step(self, i, source=None):

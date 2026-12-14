@@ -6,6 +6,12 @@ cd "$(dirname "$0")/.."
 exec 8>/run/lock/twosides-headless.lock
 flock -n 8
 app=/opt/twosides-lab
+rollback_dir=
+if [[ $# != 0 ]]; then
+    [[ $# == 2 && $1 == --rollback && $2 =~ ^/root/twosides-phases[.][a-zA-Z0-9]+$ ]]
+    rollback_dir=$2
+    [[ -f $rollback_dir/lab/version.py && -f $rollback_dir/lab-launch.py ]]
+fi
 [[ -f $app/.managed ]]
 pid=$(systemctl show -p MainPID --value twosides-lab)
 grep -azFxq TWOSIDES_DEMO_TEST=1 "/proc/$pid/environ"
@@ -14,7 +20,7 @@ python3 - <<'PY'
 import base64,http.client,re
 from pathlib import Path
 token=Path("/etc/twosides-lab/operator").read_bytes().strip()
-c=http.client.HTTPConnection("127.0.0.1",8792,timeout=5)
+c=http.client.HTTPConnection("127.0.0.1",8792,timeout=150)
 try:
     c.request("GET","/demo",headers={"Authorization":"Basic "+base64.b64encode(b"operator:"+token).decode()})
     r=c.getresponse()
@@ -22,7 +28,7 @@ try:
     chain_panel = False
     if r.status == 404:
         c.close()
-        c=http.client.HTTPConnection("127.0.0.1",8792,timeout=5)
+        c=http.client.HTTPConnection("127.0.0.1",8792,timeout=150)
         c.request("GET","/",headers={"Authorization":"Basic "+base64.b64encode(b"operator:"+token).decode()})
         r=c.getresponse()
         page=r.read(262144).decode()
@@ -68,6 +74,21 @@ for role,line in zip(("PROP","PERSONAL"),rows):
     if name!=role or result.get("open_count")!=0 or result.get("pending_count")!=0:
         sys.exit("Accounts not confirmed empty")
 '
+if grep -azFxq lab.chain "/proc/$pid/cmdline"; then
+    "$app/venv/bin/python" -I - <<'PYGUARD'
+import runpy,time
+read = runpy.run_path("scripts/rebind-demo.py")["read_states"]
+for i,s in read().items():
+    if s["status"] not in ("setup","review","ended","passed","exhausted"):
+        raise SystemExit(f"Phase {i} is active")
+    if s.get("trial",{}).get("state") in ("requested","sending","paired","closing","review"):
+        raise SystemExit("Unresolved manual trial")
+    if i != 1 and s["status"] == "review":
+        row = s.get("inspection",{})
+        if not (row.get("empty") is True and 0 <= time.time()-row["checked"] <= 90):
+            raise SystemExit(f"Inspect phase {i} in the dashboard first")
+PYGUARD
+fi
 backup=$(mktemp -d /root/twosides-phases.XXXXXXXX)
 cp -a "$app/lab" "$app/lab-launch.py" "$backup/"
 echo "Backup: $backup"
@@ -81,9 +102,14 @@ restore() {
 }
 trap restore ERR
 systemctl stop twosides-lab
-install -m644 lab/*.py "$app/lab/"
-install -m644 lab/templates/*.html "$app/lab/templates/"
-install -m644 scripts/lab-launch.py "$app/"
+if [[ -n $rollback_dir ]]; then
+    cp -a "$rollback_dir/lab/." "$app/lab/"
+    cp -a "$rollback_dir/lab-launch.py" "$app/"
+else
+    install -m644 lab/*.py "$app/lab/"
+    install -m644 lab/templates/*.html "$app/lab/templates/"
+    install -m644 scripts/lab-launch.py "$app/"
+fi
 systemctl start twosides-lab
 for attempt in {1..30}; do
     status=$(curl -s -m2 -o /dev/null -w '%{http_code}' http://127.0.0.1:8792/ || true)

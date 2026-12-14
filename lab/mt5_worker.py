@@ -211,6 +211,11 @@ def status(mt, p):
             for group in (incoming, outgoing)
         )
     )
+    if "recover_ticket" in p:
+        check(len(incoming) == 1 and incoming[0].ticket == p["recover_ticket"])
+        check(all(d.volume > 0 and math.isfinite(d.volume) for d in history))
+        check(all(d.type != incoming[0].type for d in outgoing))
+        check(min(d.time_msc for d in outgoing) >= incoming[0].time_msc)
     reasons = {d.reason for d in outgoing}
     reason = (
         "tp"
@@ -240,8 +245,11 @@ def recover_demo(mt, c, p):
     """Resolve an acknowledged entry from its exact deal, without submitting orders."""
     account(mt, c, probe=True)
     check(p["order_id"] > 0 and p["deal"] > 0)
-    deals = mt.history_deals_get(ticket=p["deal"])
-    check(deals is not None and len(deals) == 1)
+    # MT5 filters ticket= by DEAL_ORDER. Verify the distinct deal ticket below.
+    deals = mt.history_deals_get(ticket=p["order_id"])
+    if not deals:
+        return dict(state="waiting", diagnostic="ORDER_HISTORY_MISSING")
+    check(len(deals) == 1)
     d = deals[0]
     check(d.ticket == p["deal"] and d.order == p["order_id"]
           and d.magic == MAGIC and d.entry == mt.DEAL_ENTRY_IN
@@ -249,7 +257,7 @@ def recover_demo(mt, c, p):
           and d.type == (mt.ORDER_TYPE_BUY if p["side"] == "BUY" else mt.ORDER_TYPE_SELL)
           and d.position_id > 0)
     receipt = dict(p, position=d.position_id)
-    observed = status(mt, receipt)
+    observed = status(mt, dict(receipt, recover_ticket=d.ticket))
     account(mt, c, probe=True)
     return dict(observed, position=d.position_id, evidence="exact_entry_deal")
 
@@ -291,8 +299,6 @@ def confirm_demo(mt, c, p, req, record, closing):
                   and x.tp == req.get("tp", 0))
             reason = "history_unavailable"
             deals = mt.history_deals_get(position=x.identifier)
-            if deals is None:
-                continue
             if not deals:
                 deals = mt.history_deals_get(ticket=order)
                 if deals is None:
