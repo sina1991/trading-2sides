@@ -76,12 +76,16 @@ class Chain(Direct):
                         s["binding_error"] = dict(role=role, code=probe_error(exc))
                         self.save(i,s,"demo binding not verified")
                         return
+            old_login = s["accounts"].get(role, {}).get("login")
             super().register(i, role, login, server, password)
             self.preparation_due[i] = 0
             s = self.load(i)
             if s.get("binding_error",{}).get("role") == role:
                 s.pop("binding_error",None)
             s.pop("margin_report",None)
+            if role == "prop" and login != old_login:
+                s.pop("target_reference", None)
+                s.pop("reference_target", None)
             self.save(i,s)
 
     def bind(self, i, role, s, credentials):
@@ -113,6 +117,23 @@ class Chain(Direct):
             s.setdefault("preflights", {})[r] = {k:result[k] for k in ("state","stage","retcode") if k in result}
             self.save(i,s,r+" preflight "+result["state"])
         return result
+
+    def set_target_reference(self, i, amount):
+        from decimal import Decimal, ROUND_HALF_UP
+        with self.lock[i]:
+            s = self.load(i)
+            require(s["status"] in ("setup", "review") and "prop" in s["accounts"])
+            require(amount.is_finite() and Decimal("0.01") <= amount <= Decimal("1000000000"))
+            require(amount == amount.quantize(Decimal("0.01")))
+            target = (amount * (100 + phase_policy.TARGET_PERCENT[i]) / 100).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP)
+            s["target_reference"] = float(amount)
+            s["reference_target"] = float(target)
+            if s.get("target"):
+                s["target"] = float(target)
+            s.pop("margin_report", None)
+            self.preparation_due[i] = 0
+            self.save(i, s, "prop target reference set explicitly")
 
     def reconcile(self, i, release=False):
         with self.lock[i]:
@@ -155,6 +176,7 @@ class Chain(Direct):
                     require(ack.get("code") == 10009 and ack.get("volume") == prop["intent"]["volume"])
                     p = dict(prop["intent"], **{k:ack[k] for k in ("order_id","deal")})
                     result = self.transport(i,"prop",s["accounts"]["prop"],"recover",p)
+                    s["history_probe"] = result.get("history_probe", {})
                     if result.get("diagnostic") == "ORDER_HISTORY_MISSING":
                         raise ProbeFailure("ORDER_HISTORY_MISSING")
                     require(result["state"] == "closed" and result["reason"] in ("sl","tp"))
@@ -278,7 +300,8 @@ class Chain(Direct):
                         intent = dict(cfg[role], side=side, role=role, id="margin-check",
                                       measure_margin=True)
                         if role == "prop":
-                            intent["tp"] = round(q["balance"] * phase_policy.TARGET_PERCENT[i]/100,2)
+                            intent["tp"] = round(s.get("reference_target", q["balance"] * (1 + phase_policy.TARGET_PERCENT[i]/100)) - q["balance"], 2)
+                            require(intent["tp"] > 0)
                         result = self.transport(i,role,c,"check",intent)
                         rows.append(dict(role=role, side=side, volume=intent["volume"], **result))
                 except Exception as exc:
@@ -322,7 +345,7 @@ class Chain(Direct):
             q = data["quotes"].get("prop",{})
             if q.get("connected"):
                 base = q["balance"]
-                goal = round(base*(1+phase_policy.TARGET_PERCENT[i]/100),2)
+                goal = data.get("reference_target", round(base*(1+phase_policy.TARGET_PERCENT[i]/100),2))
                 data["preview"] = dict(balance=base,goal=goal,tp=round(goal-base,2))
             data["preparing"] = len(data["accounts"]) == 2 and (self.preparation_due.get(i)==0 or (i==1 and i not in self.preparation_due))
             if i not in self.preparation_due:
@@ -393,6 +416,7 @@ class Chain(Direct):
             s = self.load(i)
             require(self.refresh(i, s))
             require(0 < float(settings["prop"]["sl"]) <= round(s["quotes"]["prop"]["balance"] * .02,2))
+            require(s.get("reference_target", float("inf")) > s["quotes"]["prop"]["balance"])
             super().start(i, settings, day)
 
 

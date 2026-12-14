@@ -57,3 +57,10 @@
 {% if x.closed_at and y.closed_at %}<p>فاصلهٔ خروج {{y.closed_at-x.closed_at}} ms</p>{% endif %}
 </article>{% endif %}
 {% if s.recovery_error=='ORDER_HISTORY_MISSING' %}<p>تاریخچهٔ شمارهٔ سفارش هنوز در دسترس نیست. بررسی خودکار تکرار می‌شود. از ثبت دوبارهٔ سفارش خودداری کنید.</p>{% endif %}
+{% if s.target_reference %}<p>سرمایهٔ مرجع پراپ {{s.target_reference}} USD · هدف ثابت {{s.reference_target}} USD</p>{% endif %}
+{% if current and s.status in ('setup','review') and s.accounts.get('prop') %}
+<form method=post>{{hidden('target_reference')}}<label>سرمایهٔ مرجع پراپ (USD)<input required type=number min=0.01 step=0.01 name=amount value="{{s.target_reference|default('')}}"></label><button>ثبت مبنای هدف</button></form>
+{% endif %}
+{% if s.recovery_error and s.history_probe %}
+{% for method, result in s.history_probe.items() %}<p><bdi>{{method}} · {{result.count if result.count is not none else 'MT5 error'}} {{result.code|default('')}}</bdi></p>{% endfor %}
+{% endif %}

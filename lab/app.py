@@ -147,6 +147,13 @@ def create(lab, token, operator=None):
                     else:
                         lab.close_pair(f["id"])
                     return redirect(request.path, 303)
+                if getattr(lab, "chain", False) is True and action == "target_reference":
+                    from decimal import Decimal, InvalidOperation
+                    try:
+                        lab.set_target_reference(i, Decimal(f["amount"]))
+                    except InvalidOperation as exc:
+                        raise ValueError("invalid reference amount") from exc
+                    return redirect(request.path, 303)
                 if getattr(lab, "chain", False) is True and action == "chain_resume":
                     if f.get("confirm") != "demo":
                         abort(400)

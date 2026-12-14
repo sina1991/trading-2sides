@@ -491,3 +491,13 @@ class ChainTests(unittest.TestCase):
         self.assertEqual((s["pnl"],s["losses"],s["status"]),(-120,1,"review"))
         self.assertEqual(len(mt.sent),1)
         self.assertFalse(self.mt[1,"personal"].sent)
+
+    def test_explicit_target_keeps_review_ledger(self):
+        from decimal import Decimal
+        mt = self.stopped_before_confirmation()
+        original = self.lab.load(1)
+        self.lab.set_target_reference(1, Decimal("6000.00"))
+        s = self.lab.load(1)
+        self.assertEqual((s["target"], s["base"], s["pair"], s["count"], s["status"]),
+                         (6480, original["base"], original["pair"], 1, "review"))
+        self.assertEqual(len(mt.sent), 1)

@@ -250,16 +250,27 @@ def recover_demo(mt, c, p):
     check(p["order_id"] > 0 and p["deal"] > 0)
     # MT5 filters ticket= by DEAL_ORDER. Verify the distinct deal ticket below.
     deals = mt.history_deals_get(ticket=p["order_id"])
+    def summary(rows):
+        if rows is not None:
+            return dict(count=len(rows))
+        try:
+            return dict(count=None, code=int(mt.last_error()[0]))
+        except AttributeError:
+            return dict(count=None)
+
+    report = {"order_filter": summary(deals)}
     window = None
     if not deals:
         parts = p.get("id", "").split(":")
         if len(parts) == 3 and parts[1].isdigit():
             stamp = int(parts[1])
             if 0 < stamp <= time.time() + 120:
-                window = mt.history_deals_get(max(0, stamp - 3600), stamp + 36 * 3600) or ()
+                window = mt.history_deals_get(max(0, stamp - 3600), stamp + 36 * 3600)
+                report["date_range"] = summary(window)
+                window = window or ()
                 deals = tuple(d for d in window if getattr(d, "order", None) == p["order_id"])
     if not deals:
-        return dict(state="waiting", diagnostic="ORDER_HISTORY_MISSING")
+        return dict(state="waiting", diagnostic="ORDER_HISTORY_MISSING", history_probe=report)
     check(len(deals) == 1)
     d = deals[0]
     check(d.ticket == p["deal"] and d.order == p["order_id"]
@@ -270,7 +281,7 @@ def recover_demo(mt, c, p):
     receipt = dict(p, position=d.position_id)
     observed = status(mt, dict(receipt, recover_ticket=d.ticket), history_window=window)
     account(mt, c, probe=True)
-    return dict(observed, position=d.position_id, evidence="exact_entry_deal")
+    return dict(observed, position=d.position_id, evidence="exact_entry_deal", history_probe=report)
 
 
 def confirm_demo(mt, c, p, req, record, closing):

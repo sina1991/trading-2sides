@@ -187,12 +187,14 @@ class Lab:
                     raise ValueError("connection failed")
             base = s["quotes"]["prop"]["balance"]
             require(base > 0 and s["quotes"]["personal"]["balance"] > 0)
+            target = s.get("reference_target", round(base * (1 + (8, 5, 6)[i - 1] / 100), 2))
+            require(target > base)
             s.update(
                 settings=clean,
                 status="armed",
                 day=day,
                 base=base,
-                target=round(base * (1 + (8, 5, 6)[i - 1] / 100), 2),
+                target=target,
                 personal_base=s["quotes"]["personal"]["balance"],
                 personal_pnl=0,
                 day_pnl=0,
