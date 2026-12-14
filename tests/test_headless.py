@@ -135,3 +135,11 @@ def account_info():
             terminal.unlink()
             self.assertFalse(runtime.test(1, "prop"))
             self.assertEqual(runtime.public(1)["quotes"]["prop"]["diagnostic"], "TERMINAL_MISSING")
+
+    def test_pipe_diagnostics(self):
+        import sys
+        from lab.broker import run_snapshot, ProbeFailure
+        with self.assertRaisesRegex(ProbeFailure, "^PYTHON_STDIO$"):
+            run_snapshot([sys.executable, "-c", "import sys; sys.exit('Fatal Python error: init_sys_streams: hidden')"], [])
+        self.assertEqual(run_snapshot([sys.executable, "-c",
+            "import sys;sys.stderr.write('x'*80000);print(sys.stdin.readline())"], ["test"]), ["test"])

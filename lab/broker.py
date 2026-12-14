@@ -24,31 +24,7 @@ def call(i, role, c, op, p):
         # Match the installer's working Wine -c invocation. Only trusted static
         # source goes on the command line, never account data or credentials.
         source = Path(__file__).with_name("snapshot.py").read_text(encoding="utf-8")
-        with os.fdopen(os.memfd_create("probe"), "w+b") as output, \
-                os.fdopen(os.memfd_create("diagnostic"), "w+b") as errors:
-            result = subprocess.run(
-                cmd[:-1] + ["-c", source],
-                input=json.dumps([path, c]).encode() + b"\n",
-                cwd=Path.home(), stdout=output, stderr=errors, timeout=50,
-            )
-            if result.returncode:
-                errors.seek(0)
-                data = errors.read(16384).lower()
-                for marker, label in (
-                    (b"permission denied", "WINE_PERMISSION"),
-                    (b"could not load kernel32", "WINE_KERNEL"),
-                    (b"failed to open", "WINE_PATH"),
-                    (b"cannot open display", "WINE_DISPLAY"),
-                    (b"fatal python error", "PYTHON_STARTUP"),
-                    (b"syntaxerror", "PYTHON_SYNTAX"),
-                    (b"importerror", "PYTHON_IMPORT"),
-                    (b"modulenotfounderror", "PYTHON_MODULE"),
-                ):
-                    if marker in data:
-                        raise ProbeFailure(label)
-                result.check_returncode()
-            output.seek(0)
-            return json.loads(output.read(8192))
+        return run_snapshot(cmd[:-1] + ["-c", source], [path, c])
     result = subprocess.run(
         cmd[:-1] + ["mt5_worker.py"],
         input=json.dumps([path, c, op, p]).encode() + b"\n",
@@ -66,6 +42,73 @@ def call(i, role, c, op, p):
 
 class ProbeFailure(Exception):
     pass
+
+
+def run_snapshot(command, payload):
+    # Wine descendants can retain write handles. Wait only for Python, then
+    # read its already flushed output without waiting for descendant EOF.
+    import selectors
+    data = json.dumps(payload).encode() + b"\n"
+    if len(data) > 32768:
+        raise ProbeFailure("WORKER_INPUT")
+    with subprocess.Popen(command, cwd=Path.home(), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          bufsize=0) as child, selectors.DefaultSelector() as sel:
+        out, err = bytearray(), bytearray()
+        for stream, target in ((child.stdout, out), (child.stderr, err), (child.stdin, None)):
+            os.set_blocking(stream.fileno(), False)
+            sel.register(stream, selectors.EVENT_WRITE if target is None else selectors.EVENT_READ, target)
+        deadline = time.monotonic() + 50
+        try:
+            while sel.get_map() or child.poll() is None:
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(command, 50)
+                done = child.poll() is not None
+                ready = sel.select(0 if done else 0.1)
+                if done and not ready:
+                    break
+                for key, _ in ready:
+                    stream = key.fileobj
+                    if stream is child.stdin:
+                        try:
+                            data = data[os.write(key.fd, data):]
+                        except BrokenPipeError:
+                            data = b""
+                        if not data:
+                            sel.unregister(stream)
+                            stream.close()
+                    else:
+                        chunk = os.read(key.fd, 8192)
+                        if chunk:
+                            key.data.extend(chunk[:max(0, 16384 - len(key.data))])
+                        else:
+                            sel.unregister(stream)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+        if child.returncode:
+            error = bytes(err).lower()
+            for marker, label in (
+                (b"init_sys_streams", "PYTHON_STDIO"),
+                (b"init_fs_encoding", "PYTHON_ENCODING"),
+                (b"init_import_site", "PYTHON_SITE"),
+                (b"init_importlib", "PYTHON_IMPORTLIB"),
+                (b"initconfig", "PYTHON_CONFIG"),
+                (b"failed to get random", "PYTHON_RANDOM"),
+                (b"permission denied", "WINE_PERMISSION"),
+                (b"could not load kernel32", "WINE_KERNEL"),
+                (b"failed to open", "WINE_PATH"),
+                (b"cannot open display", "WINE_DISPLAY"),
+                (b"fatal python error", "PYTHON_STARTUP"),
+                (b"syntaxerror", "PYTHON_SYNTAX"),
+                (b"importerror", "PYTHON_IMPORT"),
+                (b"modulenotfounderror", "PYTHON_MODULE"),
+            ):
+                if marker in error:
+                    raise ProbeFailure(label)
+            raise subprocess.CalledProcessError(child.returncode, command)
+        return json.loads(out)
 
 
 def probe_error(exc):
