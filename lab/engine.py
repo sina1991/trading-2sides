@@ -161,6 +161,9 @@ class Lab:
             return False
         return True
 
+    def amount_fields(self, role):
+        return ["volume", "sl"] + (["tp"] if role == "personal" else [])
+
     def start(self, i, settings, day):
         with self.lock[i]:
             s = self.load(i)
@@ -171,7 +174,7 @@ class Lab:
             clean = {}
             for r in ROLES:
                 cfg = settings[r]
-                keys = ["volume", "sl"] + (["tp"] if r == "personal" else [])
+                keys = self.amount_fields(r)
                 clean[r] = {k: float(cfg[k]) for k in keys}
                 require(all(math.isfinite(x) and x > 0 for x in clean[r].values()))
                 require(cfg["symbol"].strip() and len(cfg["symbol"]) <= 48)

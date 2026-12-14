@@ -141,8 +141,8 @@ class Terminal:
                 symbol=req["symbol"],
                 volume=req["volume"],
                 type=req["type"],
-                sl=req["sl"],
-                tp=req["tp"],
+                sl=req.get("sl", 0),
+                tp=req.get("tp", 0),
             )
             self.history.append(
                 NS(
@@ -207,7 +207,8 @@ class DirectTests(unittest.TestCase):
         self.assertEqual((p["type"], r["type"]), (1, 0))
         self.assertEqual((p["volume"], r["volume"]), (0.8, 0.1))
         self.assertEqual((p["sl"], p["tp"]), (2001.5, 1994))
-        self.assertEqual((r["sl"], r["tp"]), (1994.1, 2001.6))
+        self.assertNotIn("sl", r)
+        self.assertNotIn("tp", r)
         self.p.exit(4, -120)
         self.assertEqual(self.step(), "armed")
         self.assertEqual(self.r.sent[-1]["position"], 51)
@@ -221,6 +222,81 @@ class DirectTests(unittest.TestCase):
         self.p.exit(5, 600)
         self.assertEqual(self.step(), "passed")
         self.assertFalse(self.lab.public(2)["accounts"])
+
+    def test_follow_without_personal_levels(self):
+        clean = dict(CFG, personal=dict(symbol="XAUUSD", volume=0.1, deviation=7))
+        self.lab.start(1, clean, DAY)
+        self.now += 5
+        self.assertEqual(self.step("bear"), "paired")
+        self.assertEqual(self.p.sent[0]["type"], 0)
+        self.assertEqual(self.r.sent[0]["type"], 1)
+        for obj in [
+            self.r.sent[0],
+            self.lab.public(1)["settings"]["personal"],
+            self.lab.public(1)["pair"]["personal"]["receipt"],
+        ]:
+            self.assertTrue({"sl", "tp", "stop_price", "target_price"}.isdisjoint(obj))
+        self.assertEqual((self.r.pos.sl, self.r.pos.tp), (0, 0))
+
+    def test_manual_prop_close(self):
+        self.start()
+        self.step()
+        self.p.exit(99, -40)
+        self.assertEqual(self.step(), "review")
+        self.assertIsNone(self.r.pos)
+        self.assertEqual(self.r.sent[-1]["position"], 51)
+        self.step()
+        self.assertEqual(len(self.r.sent), 2)
+
+    def test_prop_exit_during_follower_fill(self):
+        self.start()
+        def during_fill():
+            self.r.after = None
+            self.p.exit(4, -120)
+
+        self.r.after = during_fill
+        self.assertEqual(self.step(), "armed")
+        self.assertIsNone(self.r.pos)
+        self.assertEqual(len(self.r.sent), 2)
+
+    def test_recover_observation_only(self):
+        self.start()
+        self.step()
+        self.r.t.connected = False
+        self.p.exit(4, -120)
+        self.assertEqual(self.step(), "paired")
+        self.assertTrue(self.lab.public(1)["exit_only"])
+        self.assertEqual(len(self.r.sent), 1)
+        self.r.t.connected = True
+        self.assertEqual(self.step(), "review")
+        self.assertIsNone(self.r.pos)
+        self.step()
+        self.assertEqual(len(self.r.sent), 2)
+        self.assertEqual(len(self.p.sent), 1)
+
+    def test_unknown_close_never_resubmitted(self):
+        self.start()
+        self.step()
+        self.p.exit(4, -120)
+        self.r.problem = "timeout"
+        self.assertEqual(self.step(), "review")
+        self.r.problem = ""
+        self.step()
+        self.assertEqual(len(self.r.sent), 2)
+
+    def test_missing_personal_fields_ui(self):
+        token = secrets.token_hex(20)
+        client = create(self.lab, token).test_client()
+        for i in [1, 2, 3]:
+            page = client.get(
+                "/phase/" + str(i),
+                base_url="http://127.0.0.1:8792",
+                auth=("operator", token),
+            )
+            self.assertIn('name="prop_sl"', page.text)
+            self.assertIn('name="personal_volume"', page.text)
+            self.assertNotIn('name="personal_sl"', page.text)
+            self.assertNotIn('name="personal_tp"', page.text)
 
     def test_restart(self):
         self.start()

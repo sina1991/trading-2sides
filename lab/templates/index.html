@@ -13,28 +13,29 @@ section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf
 {% macro hidden(action,role='') %}<input type=hidden name=csrf value="{{csrf}}"><input type=hidden name=action value="{{action}}"><input type=hidden name=role value="{{role}}">{% endmacro %}
 {% set labels={'setup':'آماده‌سازی','armed':'منتظر سیگنال','paired':'جفت باز','day_limit':'توقف تا روز بعد','review':'توقف برای بررسی','ended':'پایان فاز','passed':'پاس شد','exhausted':'اتمام موجودی شخصی'} %}
 {% if direct %}<header><strong dir=ltr>TWO SIDES / MT5</strong><strong style="color:#ffb59a">اجرای مستقیم سفارش نزد بروکر</strong></header>
-<p>شروع فاز به سیستم اجازه می‌دهد با هر سیگنال معتبر تا سقف پنج جفت معامله کند. توقف، پوزیشن باز را نمی‌بندد. وضعیت هر دو ترمینال را کنترل کنید.</p>
+<p>شروع فاز به سیستم اجازه می‌دهد با هر سیگنال معتبر تا سقف پنج جفت معامله کند. حساب شخصی بدون SL و TP باز می‌شود. در قطعی یا توقف برنامه ممکن است پوزیشن شخصی باز بماند. وضعیت هر دو ترمینال را کنترل کنید.</p>
 {% else %}<header><strong dir=ltr>TWO SIDES / PAPER LAB</strong><small>MT5 فقط خواندنی · بدون ارسال سفارش</small></header>{% endif %}
 <h1>{{'فاز '+current|string if current else 'نمای کلی حساب‌ها'}}</h1>
 <nav><a class="{{'active' if not current}}" href="{{url_for('overview')}}">Overview</a>{% for n in [1,2,3] %}<a class="{{'active' if current==n}}" href="{{url_for('phase',i=n)}}">فاز {{n}}</a>{% endfor %}</nav>
 {% for i,s in phases.items() %}
 <section><header><h2>فاز {{i}} · {{labels.get(s.status,s.status)}}</h2><b>هدف {{[8,5,6][i-1]}}٪ · جفت {{s.count}} از ۵</b></header>
 {% if direct and s.status=='review' %}<p style="color:#ffb59a">سفارش جدید مسدود شد. ممکن است پوزیشن باز وجود داشته باشد. هر دو حساب و تاریخچه را در MT5 بررسی کنید.</p>{% endif %}
+{% if s.exit_only and s.status=='paired' %}<p>ورود جدید مسدود است. فقط وضعیت خروج جفت پیگیری می‌شود. هر دو ترمینال را بررسی کنید.</p>{% endif %}
 {% if s.reason %}<strong>{{s.reason}}</strong>{% endif %}
 {% if s.target %}<p>هدف پراپ {{s.target}} · تغییر پراپ {{s.pnl}} · شخصی {{s.personal_pnl}} · روز {{s.day}} · باخت امروز {{s.losses}}</p>{% endif %}
 <div class=grid>
 {% for role,name in [('prop','پراپ'),('personal','شخصی')] %}
 {% set a=s.accounts.get(role) %}{% set q=s.quotes.get(role) %}
-<article><header><h3>{{name}}</h3><b>{{'متصل' if q and q.connected else 'قطع یا منقضی' if q else 'تست نشده' if a else 'ثبت نشده'}}</b></header>
+<article>{% if direct and role=="personal" %}<small>ورود معکوس و خروج تابع پراپ · بدون حد مستقل</small>{% endif %}<header><h3>{{name}}</h3><b>{{'متصل' if q and q.connected else 'قطع یا منقضی' if q else 'تست نشده' if a else 'ثبت نشده'}}</b></header>
 {% if a %}<bdi dir=ltr>{{a.number}} · {{a.server}}</bdi>{% endif %}
 {% if q %}<p>بررسی · {{q.checked|utc}}</p>{% endif %}
 {% if q and q.connected %}<p>{% if not direct %}{{q.kind}} ·{% endif %} اتصال از {{q.since|utc}}</p>بالانس <b>{{q.balance}}</b> · اکوییتی <b>{{q.equity}}</b> {{q.currency}}{% endif %}
-{% if direct and role in s.pair %}{% set order=s.pair[role] %}<p dir=ltr>{{order.intent.symbol}} · {{order.intent.side}} · {{order.intent.volume}} · {{order.result|default("pending")}}</p>{% if order.open %}<small>سفارش {{order.open.order_id}} · کد {{order.open.code}} · حجم گزارش‌شده {{order.open.volume}}</small>{% endif %}{% if order.receipt %}<p dir=ltr>Position {{order.receipt.position}} · SL {{order.receipt.stop_price}} · TP {{order.receipt.target_price}}</p>{% endif %}{% endif %}
+{% if direct and role in s.pair %}{% set order=s.pair[role] %}<p dir=ltr>{{order.intent.symbol}} · {{order.intent.side}} · {{order.intent.volume}} · {{order.result|default("pending")}}</p>{% if order.open %}<small>سفارش {{order.open.order_id}} · کد {{order.open.code}} · حجم گزارش‌شده {{order.open.volume}}</small>{% endif %}{% if order.receipt %}<p dir=ltr>Position {{order.receipt.position}}{% if role=="prop" %} · SL {{order.receipt.stop_price}} · TP {{order.receipt.target_price}}{% endif %}</p>{% endif %}{% endif %}
 {% if current %}
 {% if s.status=='setup' %}<details {{'open' if not a}}><summary>{{'جایگزینی حساب' if a else 'ثبت حساب'}}</summary>
 <form method=post autocomplete=off>{{hidden('register',role)}}<label>شماره حساب<input name=login inputmode=numeric required></label><label>سرور بروکر<input name=server required></label><label>{{"رمز معاملاتی MT5" if direct else "رمز Investor"}}<input type=password name=password autocomplete=new-password required></label><button>ثبت حساب</button></form></details>{% endif %}
 {% if a and (not direct or s.status=='setup') %}<form method=post>{{hidden('test',role)}}<button>تست اتصال {{name}}</button></form>{% endif %}
-{% if role in s.pair %}{% set x=s.pair[role] %}<p>{{x.intent.side}} · {{x.intent.volume}} لات · {{x.result}}</p>SL {{x.intent.sl}} · TP {{x.intent.tp}}{% endif %}
+{% if not direct and role in s.pair %}{% set x=s.pair[role] %}<p>{{x.intent.side}} · {{x.intent.volume}} لات · {{x.result}}</p>SL {{x.intent.sl}} · TP {{x.intent.tp}}{% endif %}
 {% endif %}</article>{% endfor %}</div>
 {% if current %}
 {% if s.status=='setup' %}
@@ -43,7 +44,7 @@ section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf
 {% for role,name in [('prop','پراپ'),('personal','شخصی')] %}
 <fieldset><legend>{{name}}</legend>
 {% for k,label in [('symbol','نماد'),('volume','حجم لات'),('sl','حد ضرر مبلغی'),('tp','حد سود مبلغی'),('deviation','انحراف مجاز به پوینت')] %}
-{% if k!='tp' or role=='personal' %}<label>{{label}}<input required name="{{role}}_{{k}}" {% if k!='symbol' %}type=number min=0 step="{{'1' if k=='deviation' else 'any'}}"{% endif %}></label>{% endif %}{% endfor %}</fieldset>{% endfor %}
+{% if (k!='tp' or role=='personal') and not (direct and role=='personal' and k in ['sl','tp']) %}<label>{{label}}<input required name="{{role}}_{{k}}" {% if k!='symbol' %}type=number min=0 step="{{'1' if k=='deviation' else 'any'}}"{% endif %}></label>{% endif %}{% endfor %}</fieldset>{% endfor %}
 <label>روز بروکر<input name=day type=date required></label>{% if direct %}<button class=stop name=execute value=broker>شروع فاز و ارسال خودکار سفارش به بروکر</button>{% else %}<button>شروع فاز آزمایشی</button>{% endif %}</form>
 {% endif %}
 {% if s.status in ['armed','paired','day_limit'] %}<form method=post>{{hidden('stop')}}<button class=stop>توقف و ارجاع به بررسی</button><a href="{{url_for('phase',i=i)}}">تازه‌سازی</a></form>{% endif %}

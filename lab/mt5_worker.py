@@ -16,7 +16,9 @@ def check(ok):
 def account(mt, c):
     info = mt.terminal_info()
     a = mt.account_info()
-    check(info and info.connected and info.trade_allowed and not info.tradeapi_disabled)
+    if not info or not info.connected or not a:
+        raise ConnectionError()
+    check(info.trade_allowed and not info.tradeapi_disabled)
     check(
         a
         and a.trade_allowed
@@ -93,9 +95,13 @@ def prepare(mt, p, closing=None):
         req["price"] = entry
     if closing is None:
         empty(mt)
-        sign = 1 if buy else -1
-        req["sl"] = price_for_cash(mt, kind, p, entry, -p["sl"], -sign, meta)
-        req["tp"] = price_for_cash(mt, kind, p, entry, p["tp"], sign, meta)
+        check(p["role"] in ("personal", "prop"))
+        if p["role"] == "prop":
+            sign = 1 if buy else -1
+            req["sl"] = price_for_cash(mt, kind, p, entry, -p["sl"], -sign, meta)
+            req["tp"] = price_for_cash(mt, kind, p, entry, p["tp"], sign, meta)
+        else:
+            check("sl" not in p and "tp" not in p)
     else:
         req["position"] = closing.ticket
     checked = mt.order_check(req)
@@ -105,7 +111,10 @@ def prepare(mt, p, closing=None):
 
 def position(mt, p):
     positions = mt.positions_get()
-    check(positions is not None and mt.orders_get() == ())
+    orders = mt.orders_get()
+    if positions is None or orders is None:
+        raise ConnectionError()
+    check(orders == ())
     if not positions:
         return None
     check(len(positions) == 1)
@@ -126,9 +135,14 @@ def position(mt, p):
 def status(mt, p):
     pos = position(mt, p)
     if pos:
-        check(pos.sl == p["stop_price"] and pos.tp == p["target_price"])
+        if p["role"] == "prop":
+            check(pos.sl == p["stop_price"] and pos.tp == p["target_price"])
+        else:
+            check(p["role"] == "personal" and pos.sl == 0 and pos.tp == 0)
         return dict(state="open", ticket=pos.ticket)
     history = mt.history_deals_get(position=p["position"])
+    if not history:
+        raise ConnectionError()
     check(
         history
         and all(
@@ -180,6 +194,7 @@ def execute(mt, c, op, p):
     close = op == "close"
     pos = None
     if close:
+        check(p["role"] == "personal")
         pos = position(mt, p)
         if pos is None:
             return status(mt, p)
@@ -227,11 +242,9 @@ def execute(mt, c, op, p):
             and deals[0].magic == MAGIC
             and deals[0].entry == mt.DEAL_ENTRY_IN
         )
-        record.update(
-            position=int(deals[0].position_id),
-            stop_price=request["sl"],
-            target_price=request["tp"],
-        )
+        record["position"] = int(deals[0].position_id)
+        if p["role"] == "prop":
+            record.update(stop_price=request["sl"], target_price=request["tp"])
         check(record["position"] > 0 and record["order_id"] > 0)
         check(status(mt, dict(p, **record))["state"] == "open")
         return dict(record, state="filled", side=p["side"], id=p["id"])
@@ -261,5 +274,7 @@ if __name__ == "__main__":
         import MetaTrader5 as mt
 
         print(json.dumps(run(mt, *json.load(sys.stdin)), allow_nan=False))
+    except ValueError:
+        sys.exit(2)
     except Exception:
         sys.exit(1)

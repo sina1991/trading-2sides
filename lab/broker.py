@@ -27,8 +27,11 @@ def call(i, role, c, op, p):
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         timeout=25,
-        check=True,
+        check=False,
     )
+    if result.returncode == 2:
+        raise ValueError("MT5 identity or contract mismatch")
+    result.check_returncode()
     return json.loads(result.stdout)
 
 
@@ -62,6 +65,9 @@ class Direct(Lab):
             info = dict(connected=False)
         s["quotes"][role] = dict(info, checked=self.clock())
         return info["connected"]
+
+    def amount_fields(self, role):
+        return ["volume", "sl"] if role == "prop" else ["volume"]
 
     def start(self, i, settings, day):
         with self.start_guard, self.lock[i]:
@@ -131,13 +137,18 @@ class Direct(Lab):
         p = dict(
             s["settings"][r],
             side=side,
+            role=r,
             id=f"{i}:{s['last']}:{r}",
             deadline=s["last"] + 60,
             balance=s["quotes"][r]["balance"],
         )
         if r == "prop":
             p["tp"] = round(s["target"] - p["balance"], 2)
-        require(p["tp"] > 0)
+            require(p["tp"] > 0)
+        else:
+            # A stale form or prior configuration must never attach a bracket.
+            p.pop("sl", None)
+            p.pop("tp", None)
         return p
 
     def enter(self, i, s, stamp, side):
@@ -159,23 +170,44 @@ class Direct(Lab):
                 ack["state"] == "filled"
                 and all(ack[k] == p[k] for k in ("id", "side", "volume"))
             )
-            receipt = {
-                k: ack[k]
-                for k in ("position", "order_id", "deal", "stop_price", "target_price")
-            }
+            fields = ["position", "order_id", "deal"]
+            if r == "prop":
+                fields.extend(["stop_price", "target_price"])
+            receipt = {k: ack[k] for k in fields}
             require(all(math.isfinite(x) and x > 0 for x in receipt.values()))
             s["pair"][r]["receipt"] = dict(p, **receipt)
             self.save(i, s, r + " confirmed")
         s["status"] = "paired"
         self.save(i, s, "paired")
+        # Prop may have exited during the personal fill.
+        self.monitor(i, s)
 
     def monitor(self, i, s):
         pair = s["pair"]
-        prop = self.request(i, s, "prop", "status", pair["prop"]["receipt"])
-        personal = self.request(i, s, "personal", "status", pair["personal"]["receipt"])
+        # No HPR dependency or balance polling before a time-critical exit.
+        try:
+            prop = self.request(i, s, "prop", "status", pair["prop"]["receipt"])
+            personal = self.request(
+                i, s, "personal", "status", pair["personal"]["receipt"]
+            )
+        except (OSError, subprocess.SubprocessError):
+            # Only retry observations, never a submission with unknown outcome.
+            if not s.get("exit_only"):
+                s["quotes"][s["stage"].split()[0]]["connected"] = False
+                s["exit_only"] = True
+                s["reason"] = "status unavailable: exit monitoring only"
+                self.save(i, s, s["reason"])
+            return
         if prop["state"] == "open":
             s["stage"] = "personal closed first"
             require(personal["state"] == "open")
+            if self.clock() - min(s["quotes"][r]["checked"] for r in ROLES) >= 15:
+                ok = [self.check(i, s, r) for r in ROLES]
+                if not all(ok):
+                    s.update(
+                        exit_only=True, reason="connection lost: exit monitoring only"
+                    )
+                self.save(i, s)
             return
         require(prop["state"] == "closed")
         if personal["state"] == "open":
@@ -183,6 +215,9 @@ class Direct(Lab):
                 i, s, "personal", "close", pair["personal"]["receipt"]
             )
         require(personal["state"] == "closed")
+        if s.get("exit_only"):
+            self.halt(i, s, "exit confirmed after interruption")
+            return
         s["stage"] = "exit chronology"
         require(personal["closed_at"] >= prop["closed_at"])
         s["stage"] = "balance reconciliation"
@@ -201,7 +236,9 @@ class Direct(Lab):
             )
         pnl = prop["net"]
         reason = prop["reason"]
-        require((reason == "sl" and pnl < 0) or (reason == "tp" and pnl > 0))
+        if not ((reason == "sl" and pnl < 0) or (reason == "tp" and pnl > 0)):
+            self.halt(i, s, "both closed: verify prop exit reason")
+            return
         s["pnl"] = round(s["quotes"]["prop"]["balance"] - s["base"], 2)
         s["personal_pnl"] = round(
             s["quotes"]["personal"]["balance"] - s["personal_base"], 2
@@ -235,12 +272,12 @@ class Direct(Lab):
             if s["status"] not in ("armed", "paired"):
                 return
             try:
-                if not self.refresh(i, s):
-                    return
-                self.save(i, s)
                 if s["status"] == "paired":
                     self.monitor(i, s)
                     return
+                if not self.refresh(i, s):
+                    return
+                self.save(i, s)
                 s["stage"] = "balance mismatch"
                 for role, base, net in [
                     ("prop", "base", "pnl"),
