@@ -14,7 +14,7 @@ section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf
 {% set labels={'setup':'آماده‌سازی','armed':'منتظر سیگنال','paired':'جفت آزمایشی باز','day_limit':'توقف تا روز بعد','review':'توقف برای بررسی','ended':'پایان فاز','passed':'پاس شد','exhausted':'اتمام موجودی شخصی'} %}
 <header><strong dir=ltr>TWO SIDES / PAPER LAB</strong><small>MT5 فقط خواندنی · بدون ارسال سفارش</small></header>
 <h1>{{'فاز '+current|string if current else 'نمای کلی حساب‌ها'}}</h1>
-<nav><a class="{{'active' if not current}}" href="/">Overview</a>{% for n in [1,2,3] %}<a class="{{'active' if current==n}}" href="/phase/{{n}}">فاز {{n}}</a>{% endfor %}</nav>
+<nav><a class="{{'active' if not current}}" href="{{url_for('overview')}}">Overview</a>{% for n in [1,2,3] %}<a class="{{'active' if current==n}}" href="{{url_for('phase',i=n)}}">فاز {{n}}</a>{% endfor %}</nav>
 {% for i,s in phases.items() %}
 <section><header><h2>فاز {{i}} · {{labels.get(s.status,s.status)}}</h2><b>هدف {{[8,5,6][i-1]}}٪ · جفت {{s.count}} از ۵</b></header>
 {% if s.reason %}<strong>{{s.reason}}</strong>{% endif %}
@@ -42,7 +42,7 @@ section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf
 {% if k!='tp' or role=='personal' %}<label>{{label}}<input required name="{{role}}_{{k}}" {% if k!='symbol' %}type=number min=0 step="{{'1' if k=='deviation' else 'any'}}"{% endif %}></label>{% endif %}{% endfor %}</fieldset>{% endfor %}
 <label>روز بروکر<input name=day type=date required></label><button>شروع فاز آزمایشی</button></form>
 {% endif %}
-{% if s.status in ['armed','paired','day_limit'] %}<form method=post>{{hidden('stop')}}<button class=stop>توقف و ارجاع به بررسی</button><a href="/phase/{{i}}">تازه‌سازی</a></form>{% endif %}
+{% if s.status in ['armed','paired','day_limit'] %}<form method=post>{{hidden('stop')}}<button class=stop>توقف و ارجاع به بررسی</button><a href="{{url_for('phase',i=i)}}">تازه‌سازی</a></form>{% endif %}
 {% if s.status in ['armed','day_limit'] %}<form method=post>{{hidden('next')}}<label>تأیید شروع روز بعد بروکر<input type=date name=day required></label><button>ثبت روز جدید</button></form>{% endif %}
 {% if s.status=='paired' %}
 <form method=post>{{hidden('settle')}}<input type=hidden name=id value="{{s.pair.prop.intent.id}}">

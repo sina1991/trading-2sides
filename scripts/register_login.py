@@ -29,13 +29,30 @@ ROUTE = '''    # trading-2sides simulator
 '''
 
 
+LAB_ROUTE = '''    # private Two Sides Lab
+    location = /trading-2sides-lab { return 308 /trading-2sides-lab/; }
+    location ^~ /trading-2sides-lab/ {
+        auth_request /oauth2/auth;
+        error_page 401 =302 /login/;
+        auth_request_set $lab_email $upstream_http_x_auth_request_email;
+        proxy_pass_request_headers off;
+        proxy_set_header Host 127.0.0.1:8792;
+        proxy_set_header X-Lab-Email $lab_email;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header Content-Type $content_type;
+        client_max_body_size 8k;
+        proxy_pass http://unix:/run/twosides-lab/gateway.sock;
+        add_header Cache-Control "no-store" always;
+    }
+'''
+
 def prepare(config, page):
     anchors = list(re.finditer(r'(?m)^[ \t]*location = /projects/ \{', config))
     if len(anchors) != 1 or f'server_name {DOMAIN};' not in config:
         raise ValueError('Unexpected gateway')
     pos = anchors[0].start()
     if ROUTE not in config:
-        if '/trading-2sides' in config:
+        if re.search(r"/"+re.escape(SLUG)+r"(?=[/\s{])", config):
             raise ValueError('Conflicting simulator route')
         config = config[:pos] + ROUTE + config[pos:]
     if f'href="{URL}"' not in page and f'href="/{SLUG}/"' not in page:
@@ -71,13 +88,22 @@ def reload_site():
     subprocess.run(['systemctl','reload','nginx'], check=True)
 
 
-def register(site, state):
+def register(site, state, lab=False):
+    if lab:
+        global SLUG, TITLE, URL, ROUTE
+        SLUG='trading-2sides-lab'
+        TITLE='Two Sides MT5 Lab'
+        URL=f'https://{DOMAIN}/{SLUG}/'
+        ROUTE=LAB_ROUTE
     page = state / 'web/projects.html'
     db = state / 'projects.sqlite3'
     old, html = site.read_text(), page.read_text()
     new, portal = prepare(old, html)
-    check('http://127.0.0.1:8790/', '200')
-    check('http://127.0.0.1:8790/health', '200')
+    if lab:
+        check('http://127.0.0.1:8792/', '401')
+    else:
+        check('http://127.0.0.1:8790/', '200')
+        check('http://127.0.0.1:8790/health', '200')
     check(f'https://{DOMAIN}/projects/', '302')
     subprocess.run(['nginx','-t'], check=True)
     changed = linked = False
@@ -99,7 +125,10 @@ def register(site, state):
                 try:
                     check(URL[:-1],'308')
                     check(URL,'302')
-                    check(URL+'health','404')
+                    if lab:
+                        check(URL+'phase/1','302')
+                    else:
+                        check(URL+'health','404')
                     break
                 except RuntimeError:
                     if attempt == 11:
@@ -118,7 +147,8 @@ def register(site, state):
     print('Registered', TITLE, URL)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     if Path('/etc/nginx/sites-enabled/30na-login-local').resolve() != SITE:
         raise SystemExit('Existing 30na-login site required')
-    register(SITE, STATE)
+    import sys
+    register(SITE, STATE, sys.argv[1:]==['--lab'])

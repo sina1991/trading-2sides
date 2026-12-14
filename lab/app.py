@@ -5,8 +5,28 @@ from pathlib import Path
 from flask import Flask, render_template, request, abort, redirect, Response
 from .engine import Lab, ROLES
 
+PREFIX = "/trading-2sides-lab"
+ORIGIN = "https://x.30na.top"
 
-def create(lab, token):
+
+def read_secret(path, home, name, directory=None):
+    p = Path(path).resolve(strict=True)
+    if not p.is_file() or home in p.parents:
+        raise SystemExit("Invalid credential location")
+    # systemd can grant this service read access using an ACL, reflected
+    # in the group mode mask. Only allow that for these two managed files.
+    managed = (
+        directory == "/run/credentials/twosides-lab.service"
+        and p == Path(directory) / name
+        and name in ("vault", "operator")
+    )
+    if p.stat().st_mode & (0o037 if managed else 0o077):
+        raise SystemExit("Credential permissions are too broad")
+    return p.read_bytes().strip()
+
+
+def create(lab, token, operator=None):
+    prefix = PREFIX if operator else ""
     app = Flask(__name__, static_folder=None)
     from datetime import datetime, timezone
 
@@ -20,8 +40,11 @@ def create(lab, token):
     def guard():
         if request.host != "127.0.0.1:8792" or request.query_string:
             abort(400)
+        if operator:
+            if request.headers.get("X-Lab-Email", "").lower() != operator.lower():
+                abort(403)
         auth = request.authorization
-        if (
+        if not operator and (
             not auth
             or auth.type != "basic"
             or auth.username != "operator"
@@ -33,7 +56,8 @@ def create(lab, token):
                 status=401, headers={"WWW-Authenticate": 'Basic realm="Paper lab"'}
             )
         if request.method == "POST" and (
-            request.headers.get("Origin") != "http://127.0.0.1:8792"
+            request.headers.get("Origin")
+            != (ORIGIN if operator else "http://127.0.0.1:8792")
             or request.mimetype != "application/x-www-form-urlencoded"
             or request.form.get("csrf") != csrf
         ):
@@ -50,13 +74,13 @@ def create(lab, token):
         )
         return resp
 
-    @app.get("/")
+    @app.get(prefix + "/")
     def overview():
         return render_template(
             "index.html", phases={i: lab.public(i) for i in (1, 2, 3)}
         )
 
-    @app.route("/phase/<int:i>", methods=["GET", "POST"])
+    @app.route(prefix + "/phase/<int:i>", methods=["GET", "POST"])
     def phase(i):
         if i not in (1, 2, 3):
             abort(404)
@@ -99,7 +123,7 @@ def create(lab, token):
     return app
 
 
-def run(lab, token):
+def run(lab, token, operator=None):
     from werkzeug.serving import WSGIRequestHandler, make_server
 
     class Quiet(WSGIRequestHandler):
@@ -109,6 +133,18 @@ def run(lab, token):
     server = make_server(
         "127.0.0.1", 8792, create(lab, token), threaded=True, request_handler=Quiet
     )
+
+    if operator:
+        path = "/run/twosides-lab/gateway.sock"
+        gateway = make_server(
+            "unix://" + path,
+            0,
+            create(lab, token, operator),
+            threaded=True,
+            request_handler=Quiet,
+        )
+        os.chmod(path, 0o660)
+        threading.Thread(target=gateway.serve_forever, daemon=True).start()
 
     def watch(i):
         while True:
@@ -129,14 +165,16 @@ if __name__ == "__main__":
     lock = (home / "lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
-    def secret(name):
-        p = Path(os.environ[name]).resolve()
-        if not p.is_file() or p.stat().st_mode & 0o077 or home in p.parents:
-            raise SystemExit("Private key file required outside state directory")
-        return p.read_bytes().strip()
-
-    token = secret("LAB_OPERATOR_FILE").decode("ascii")
-    key = secret("LAB_KEY_FILE")
+    directory = os.getenv("CREDENTIALS_DIRECTORY")
+    token = read_secret(
+        os.environ["LAB_OPERATOR_FILE"], home, "operator", directory
+    ).decode("ascii")
+    key = read_secret(os.environ["LAB_KEY_FILE"], home, "vault", directory)
     if len(token) < 24 or token.encode() == key:
         raise SystemExit("Separate operator secret required")
-    run(Lab(home / "state.sqlite", key), token)
+    operator = None
+    if os.getenv("LAB_SHARED_LOGIN") == "1":
+        operator = (Path(directory) / "sso-email").read_text().strip()
+        if not operator or "@" not in operator:
+            raise SystemExit("Missing SSO operator")
+    run(Lab(home / "state.sqlite", key), token, operator)
