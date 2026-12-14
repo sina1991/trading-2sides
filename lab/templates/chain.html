@@ -26,7 +26,8 @@
 {% if s.margin_report %}
 <h4>آخرین بررسی پیش از شروع · {{s.margin_report.checked|utc}} · {{'موفق' if s.margin_report.ok else 'شروع مسدود است'}}</h4>
 {% for x in s.margin_report.rows %}
-<p><bdi>{{x.role}} {{x.side}} {{x.volume}} · {{x.state}} {{x.stage}} {{x.retcode}}</bdi>
+<p><bdi>{{x.role}} {{x.side}} {{x.volume}} · {{x.state}} {{x.stage}} {{x.retcode}} {{x.diagnostic}}</bdi>
+{% if x.diagnostic=='DEMO_PIN_MISMATCH' %}شمارهٔ حساب ثبت‌شده با حساب مجاز این نقش در سرور متفاوت است.{% endif %}
 {% if x.retcode==10019 %}<strong>مارجین کافی نیست</strong>{% endif %}
 {% if x.required is defined %} · لازم (تخمینی) {{x.required}} · آزاد {{x.free}} · کسری {{x.deficit}} USD{% endif %}</p>
 {% endfor %}{% endif %}

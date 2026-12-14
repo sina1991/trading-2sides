@@ -278,3 +278,18 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(rows[-1]["retcode"],10019)
         self.assertEqual(rows[-1]["deficit"],8.25)
         self.assertFalse(any(mt.sent for mt in self.mt.values()))
+
+    def test_margin_reconnects_before_spec_and_identifies_role(self):
+        from lab.broker import ProbeFailure
+        def call(i,r,c,op,p):
+            if r=="personal":
+                raise ProbeFailure("DEMO_PIN_MISMATCH")
+            return self.call(i,r,c,op,p)
+        self.calls.clear()
+        self.lab.transport=call
+        self.assertFalse(self.lab.check_margin(1))
+        self.assertEqual([x[2] for x in self.calls],["snapshot","spec","check","check"])
+        row=self.lab.load(1)["margin_report"]["rows"][-1]
+        self.assertEqual((row["role"],row["stage"],row["diagnostic"]),
+                         ("personal","SESSION","DEMO_PIN_MISMATCH"))
+        self.assertFalse(any(m.sent for m in self.mt.values()))

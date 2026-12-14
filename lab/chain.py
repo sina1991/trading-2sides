@@ -13,10 +13,11 @@ from .probe import observe, terminal_count
 
 def transport(i, role, credentials, op, payload):
     require(i in (1, 2, 3) and role in ROLES)
-    require(credentials["server"] == "MetaQuotes-Demo")
+    if credentials["server"] != "MetaQuotes-Demo":
+        raise ProbeFailure("DEMO_SERVER_REQUIRED")
     if i == 1:
-        require(hashlib.sha256(credentials["login"].encode()).hexdigest()
-                == os.environ["DEMO_" + role.upper() + "_SHA"])
+        if hashlib.sha256(credentials["login"].encode()).hexdigest() != os.environ["DEMO_" + role.upper() + "_SHA"]:
+            raise ProbeFailure("DEMO_PIN_MISMATCH")
     count = terminal_count(i, role)
     if count > 1:
         raise ProbeFailure("DUPLICATE_TERMINAL")
@@ -118,21 +119,36 @@ class Chain(Direct):
             require(s["status"] in (("setup",) if start else ("setup","review")))
             require(all(r in s["accounts"] for r in ROLES))
             rows = []
-            try:
-                spec = self.market(i,s)
-                cfg = phase_policy.settings(i,spec["loss"])
-                for role in ROLES:
-                    require(self.check(i,s,role))
+            specs = {}
+            for role in ROLES:
+                stage = "SESSION"
+                try:
+                    c = s["accounts"][role]
+                    q = self.transport(i,role,c,"snapshot",{})
+                    require(q["connected"] and str(q["login"]) == c["login"]
+                            and q["server"] == c["server"] and q["currency"] == "USD")
+                    s["quotes"][role] = dict(connected=True, checked=self.clock(), since=self.clock(),
+                                              currency="USD",balance=q["balance"],equity=q["equity"])
+                    stage = "SPEC"
+                    spec = self.transport(i,role,c,"spec",dict(symbol="XAUUSD"))
+                    require(spec["state"] == "spec")
+                    specs[role] = spec["day"]
+                    cfg = phase_policy.settings(i,spec["loss"])
                     for side in ("BUY","SELL"):
+                        stage = side
                         intent = dict(cfg[role], side=side, role=role, id="margin-check",
                                       measure_margin=True)
                         if role == "prop":
-                            intent["tp"] = round(s["quotes"][role]["balance"] *
-                                                 phase_policy.TARGET_PERCENT[i]/100,2)
-                        result = self.transport(i,role,s["accounts"][role],"check",intent)
+                            intent["tp"] = round(q["balance"] * phase_policy.TARGET_PERCENT[i]/100,2)
+                        result = self.transport(i,role,c,"check",intent)
                         rows.append(dict(role=role, side=side, volume=intent["volume"], **result))
-            except Exception:
-                rows.append(dict(role="MT5",side="—",state="unknown"))
+                except Exception as exc:
+                    code = probe_error(exc)
+                    if stage == "SESSION":
+                        s["quotes"][role] = dict(connected=False,checked=self.clock(),diagnostic=code)
+                    rows.append(dict(role=role,side="—",state="unknown",stage=stage,diagnostic=code))
+            if len(set(specs.values())) > 1:
+                rows.append(dict(role="MT5",side="—",state="blocked",stage="DAY_MISMATCH"))
             ok = len(rows)==4 and all(x["state"]=="ready" for x in rows)
             s["margin_report"] = dict(checked=self.clock(), rows=rows, ok=ok)
             self.save(i,s,"margin check ready" if ok else "margin check blocked")
