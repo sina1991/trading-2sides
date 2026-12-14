@@ -83,20 +83,21 @@ def create(lab, token, operator=None):
             return Response(
                 status=401, headers={"WWW-Authenticate": 'Basic realm="Paper lab"'}
             )
-        if request.method == "POST" and (
-            request.headers.get("Origin")
-            != (ORIGIN if operator else "http://127.0.0.1:8792")
-            or request.mimetype != "application/x-www-form-urlencoded"
-            or request.form.get("csrf") != csrf
-        ):
-            abort(403)
+        if request.method == "POST":
+            expected = ORIGIN if operator else "http://127.0.0.1:8792"
+            if request.headers.get("Origin") != expected:
+                return "FORM_ORIGIN — صفحهٔ فاز را از پنل اصلی دوباره باز کنید.", 403
+            if request.mimetype != "application/x-www-form-urlencoded":
+                return "FORM_TYPE — نوع درخواست معتبر نیست.", 403
+            if request.form.get("csrf") != csrf:
+                return "FORM_CSRF — صفحه را تازه‌سازی و فرم را دوباره تکمیل کنید.", 403
 
     @app.after_request
     def protect(resp):
         resp.headers.update(
             {
                 "Cache-Control": "no-store",
-                "Referrer-Policy": "no-referrer",
+                "Referrer-Policy": "same-origin",
                 "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
             }
         )

@@ -43,9 +43,11 @@ class Gateway(unittest.TestCase):
     def test_post(self):
         path = PREFIX + "/phase/1"
         r = self.client.get(path, headers=self.headers, base_url=self.base)
+        self.assertEqual(r.headers["Referrer-Policy"], "same-origin")
         csrf = re.search('name=csrf value="([^"]+)', r.text)[1]
         for origin, key, status in [
             (self.base, csrf, 403),
+            ("null", csrf, 403),
             (ORIGIN, "bad", 403),
             (ORIGIN, csrf, 303),
         ]:
