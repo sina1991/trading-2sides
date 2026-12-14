@@ -52,7 +52,15 @@ def main():
     )
     for role in ("Prop", "Personal"):
         os.environ["MT5_1_" + role.upper()] = f"C:\\{role}\\terminal64.exe"
-    os.execv(sys.executable, [sys.executable, "-B", "-m", "lab.app"])
+    os.execv(
+        sys.executable,
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "lab.direct" if os.environ.get("TWOSIDES_ENTRY") == "direct" else "lab.app",
+        ],
+    )
 
 
 if __name__ == "__main__":

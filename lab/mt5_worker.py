@@ -1,0 +1,265 @@
+"""One isolated MT5 request. All data, including credentials, travels on stdin."""
+
+import json
+import math
+import sys
+import time
+
+MAGIC = 20301991
+
+
+def check(ok):
+    if not ok:
+        raise ValueError("unconfirmed broker state")
+
+
+def account(mt, c):
+    info = mt.terminal_info()
+    a = mt.account_info()
+    check(info and info.connected and info.trade_allowed and not info.tradeapi_disabled)
+    check(
+        a
+        and a.trade_allowed
+        and a.trade_expert
+        and str(a.login) == c["login"]
+        and a.server == c["server"]
+    )
+    return a
+
+
+def empty(mt):
+    check(mt.positions_get() == () and mt.orders_get() == ())
+
+
+def price_for_cash(mt, kind, p, entry, cash, sign, meta):
+    tick = meta.trade_tick_size
+
+    def result(n):
+        price = round(entry + sign * n * tick, meta.digits)
+        check(price > 0)
+        value = mt.order_calc_profit(kind, p["symbol"], p["volume"], entry, price)
+        check(value is not None and math.isfinite(value) and value * cash > 0)
+        return price, abs(value)
+
+    _, unit = result(1)
+    ticks = abs(cash) / unit
+    # Round stops toward entry and targets away from it.
+    n = math.floor(ticks + 1e-8) if cash < 0 else math.ceil(ticks - 1e-8)
+    check(n >= 1)
+    price, actual = result(n)
+    check(
+        (cash < 0 and actual <= abs(cash) + 1e-6)
+        or (cash > 0 and actual >= cash - 1e-6)
+    )
+    return price
+
+
+def prepare(mt, p, closing=None):
+    symbol = p["symbol"]
+    check(mt.symbol_select(symbol, True))
+    meta = mt.symbol_info(symbol)
+    tick = mt.symbol_info_tick(symbol)
+    check(
+        meta
+        and tick
+        and 0 < tick.bid <= tick.ask
+        and -2 <= time.time() - tick.time <= 15
+    )
+    volume = p["volume"]
+    check(meta.volume_min <= volume <= meta.volume_max and meta.volume_step > 0)
+    steps = volume / meta.volume_step
+    check(abs(steps - round(steps)) < 1e-7 and meta.trade_tick_size > 0)
+    check(p["side"] in ("BUY", "SELL") and 0 <= p["deviation"] < 2**31)
+    buy = (p["side"] == "BUY") != (closing is not None)
+    kind = mt.ORDER_TYPE_BUY if buy else mt.ORDER_TYPE_SELL
+    entry = tick.ask if buy else tick.bid
+    if meta.filling_mode & 1:
+        filling = mt.ORDER_FILLING_FOK
+    elif meta.filling_mode & 2:
+        filling = mt.ORDER_FILLING_IOC
+    else:
+        raise ValueError("unsupported filling policy")
+    req = dict(
+        action=mt.TRADE_ACTION_DEAL,
+        symbol=symbol,
+        type=kind,
+        volume=volume,
+        deviation=p["deviation"],
+        type_filling=filling,
+        magic=MAGIC,
+        comment=p["id"],
+    )
+    if meta.trade_exemode != mt.SYMBOL_TRADE_EXECUTION_MARKET:
+        req["price"] = entry
+    if closing is None:
+        empty(mt)
+        sign = 1 if buy else -1
+        req["sl"] = price_for_cash(mt, kind, p, entry, -p["sl"], -sign, meta)
+        req["tp"] = price_for_cash(mt, kind, p, entry, p["tp"], sign, meta)
+    else:
+        req["position"] = closing.ticket
+    checked = mt.order_check(req)
+    check(checked is not None and checked.retcode == 0)
+    return req
+
+
+def position(mt, p):
+    positions = mt.positions_get()
+    check(positions is not None and mt.orders_get() == ())
+    if not positions:
+        return None
+    check(len(positions) == 1)
+    pos = positions[0]
+    check(
+        pos.identifier == p["position"]
+        and pos.symbol == p["symbol"]
+        and pos.magic == MAGIC
+    )
+    check(
+        pos.volume == p["volume"]
+        and pos.type
+        == (mt.POSITION_TYPE_BUY if p["side"] == "BUY" else mt.POSITION_TYPE_SELL)
+    )
+    return pos
+
+
+def status(mt, p):
+    pos = position(mt, p)
+    if pos:
+        check(pos.sl == p["stop_price"] and pos.tp == p["target_price"])
+        return dict(state="open", ticket=pos.ticket)
+    history = mt.history_deals_get(position=p["position"])
+    check(
+        history
+        and all(
+            d.position_id == p["position"] and d.symbol == p["symbol"] for d in history
+        )
+    )
+    incoming = [d for d in history if d.entry == mt.DEAL_ENTRY_IN]
+    outgoing = [d for d in history if d.entry == mt.DEAL_ENTRY_OUT]
+    check(len(incoming) + len(outgoing) == len(history) and outgoing and incoming)
+    check(all(d.magic == MAGIC and d.order == p["order_id"] for d in incoming))
+    check(
+        all(
+            abs(sum(d.volume for d in group) - p["volume"]) < 1e-8
+            for group in (incoming, outgoing)
+        )
+    )
+    reasons = {d.reason for d in outgoing}
+    reason = (
+        "tp"
+        if reasons == {mt.DEAL_REASON_TP}
+        else "sl" if reasons == {mt.DEAL_REASON_SL} else "other"
+    )
+    return dict(
+        state="closed",
+        closed_at=max(d.time_msc for d in outgoing),
+        reason=reason,
+        net=round(sum(d.profit + d.commission + d.swap + d.fee for d in history), 2),
+    )
+
+
+def execute(mt, c, op, p):
+    a = account(mt, c)
+    if op == "ready":
+        empty(mt)
+        check(p["symbol"] and mt.symbol_select(p["symbol"], True))
+        return {"state": "ready"}
+    if op == "snapshot":
+        return dict(
+            login=str(a.login),
+            server=a.server,
+            balance=a.balance,
+            equity=a.equity,
+            currency=a.currency,
+            connected=True,
+        )
+    if op == "status":
+        return status(mt, p)
+    check(op in ("check", "open", "close"))
+    close = op == "close"
+    pos = None
+    if close:
+        pos = position(mt, p)
+        if pos is None:
+            return status(mt, p)
+    request = prepare(mt, p, pos)
+    if op == "check":
+        return dict(state="ready")
+    account(mt, c)
+    if close:
+        check(position(mt, p).ticket == pos.ticket)
+    else:
+        empty(mt)
+        check(
+            time.time() < p["deadline"]
+            and abs(account(mt, c).balance - p["balance"]) < 0.005
+        )
+    response = mt.order_send(request)
+    check(response is not None)
+    record = dict(
+        code=int(response.retcode),
+        order_id=int(response.order),
+        deal=int(response.deal),
+        volume=float(response.volume),
+    )
+    if response.retcode != mt.TRADE_RETCODE_DONE or response.volume != p["volume"]:
+        return dict(
+            record,
+            state=(
+                "partial"
+                if response.retcode == mt.TRADE_RETCODE_DONE_PARTIAL
+                or (0 < response.volume < p["volume"])
+                else "unconfirmed"
+            ),
+        )
+    try:
+        account(mt, c)
+        if close:
+            return dict(record, **status(mt, p))
+        positions = mt.positions_get()
+        check(positions and len(positions) == 1)
+        deals = mt.history_deals_get(position=positions[0].identifier)
+        check(
+            len(deals) == 1
+            and deals[0].ticket == response.deal
+            and deals[0].order == response.order
+            and deals[0].magic == MAGIC
+            and deals[0].entry == mt.DEAL_ENTRY_IN
+        )
+        record.update(
+            position=int(deals[0].position_id),
+            stop_price=request["sl"],
+            target_price=request["tp"],
+        )
+        check(record["position"] > 0 and record["order_id"] > 0)
+        check(status(mt, dict(p, **record))["state"] == "open")
+        return dict(record, state="filled", side=p["side"], id=p["id"])
+    except Exception:
+        return dict(record, state="unconfirmed")
+
+
+def run(mt, terminal, c, op, p):
+    try:
+        check(
+            mt.initialize(
+                terminal,
+                login=int(c["login"]),
+                server=c["server"],
+                password=c["password"],
+                timeout=15000,
+                portable=True,
+            )
+        )
+        return execute(mt, c, op, p)
+    finally:
+        mt.shutdown()
+
+
+if __name__ == "__main__":
+    try:
+        import MetaTrader5 as mt
+
+        print(json.dumps(run(mt, *json.load(sys.stdin)), allow_nan=False))
+    except Exception:
+        sys.exit(1)

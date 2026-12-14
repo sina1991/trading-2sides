@@ -57,7 +57,8 @@ LoadCredential=sso-email:/etc/twosides-lab/sso-email
 ReadWritePaths=/run/twosides-lab
 UNIT
 systemd-analyze verify "$unit"
-install -m644 lab/app.py "$app/lab/app.py"
+install -m644 lab/*.py "$app/lab/"
+install -m644 scripts/lab-launch.py "$app/"
 install -m644 lab/templates/denied.html lab/templates/index.html "$app/lab/templates/"
 systemctl daemon-reload
 systemctl restart twosides-lab

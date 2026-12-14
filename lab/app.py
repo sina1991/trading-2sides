@@ -35,6 +35,8 @@ def create(lab, token, operator=None):
         t, timezone.utc
     ).strftime("%Y-%m-%d %H:%M:%S UTC")
     app.config["MAX_CONTENT_LENGTH"] = 8192
+    direct = getattr(lab, "direct", False) is True
+    app.jinja_env.globals["direct"] = direct
     csrf = secrets.token_urlsafe(32)
 
     @app.before_request
@@ -117,6 +119,8 @@ def create(lab, token, operator=None):
                 elif action == "test":
                     lab.test(i, f["role"])
                 elif action == "start":
+                    if direct and f.get("execute") != "broker":
+                        abort(400)
                     settings = {
                         r: {
                             k[len(r) + 1 :]: v
@@ -130,7 +134,7 @@ def create(lab, token, operator=None):
                     lab.stop(i)
                 elif action == "next":
                     lab.next_day(i, f["day"])
-                elif action == "settle" and f["confirmed"] == "yes":
+                elif not direct and action == "settle" and f["confirmed"] == "yes":
                     lab.settle(i, f["outcome"], float(f["net"]), f["id"])
                 else:
                     abort(400)
@@ -173,14 +177,14 @@ def run(lab, token, operator=None):
     def watch(i):
         while True:
             lab.step(i)
-            threading.Event().wait(5)
+            threading.Event().wait(1 if getattr(lab, "direct", False) else 5)
 
     for i in (1, 2, 3):
         threading.Thread(target=watch, args=(i,), daemon=True).start()
     server.serve_forever()
 
 
-if __name__ == "__main__":
+def main(runtime=Lab, filename="state.sqlite"):
     import fcntl
 
     os.umask(0o077)
@@ -201,4 +205,8 @@ if __name__ == "__main__":
         operator = (Path(directory) / "sso-email").read_text().strip()
         if not operator or ("@" not in operator and not operator.startswith("uuid:")):
             raise SystemExit("Missing SSO operator")
-    run(Lab(home / "state.sqlite", key), token, operator)
+    run(runtime(home / filename, key), token, operator)
+
+
+if __name__ == "__main__":
+    main()
