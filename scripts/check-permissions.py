@@ -161,7 +161,7 @@ def dry(mt, path, pin, role):
                  side="BUY" if role=="prop" else "SELL", id="0000000000000000-"+role)
         if role=="prop":
             p.update(sl=3.0, tp=7.0)
-        prepare(mt,p,report=report)
+        prepare(mt,p,report=report,demo=True)
     except Exception as exc:
         report["exception"] = type(exc).__name__
         try:
@@ -252,8 +252,14 @@ def check(enable):
 
     roles = ("PROP", "PERSONAL")
     if sys.argv[2:] == ["--check-buy"]:
+        ready = True
         for role in roles:
-            print(role, call(role, "dry"), flush=True)
+            result = call(role, "dry")
+            print(role, result, flush=True)
+            ready &= result.get("stage") == "READY" and result.get("retcode") == 0
+        if not ready:
+            raise SystemExit("Preflight blocked. No orders sent.")
+        print("PASS: both order checks ready. No orders sent.")
         return
     if enable:
         for mode in ("preflight", "enable"):

@@ -58,7 +58,37 @@ def price_for_cash(mt, kind, p, entry, cash, sign, meta):
     return price
 
 
-def prepare(mt, p, closing=None, *, report=None):
+def quote(mt, symbol, report, demo):
+    # Only the two pinned MetaQuotes demo terminals may use the observed +02 clock.
+    end = time.monotonic() + 4
+    first = None
+    while True:
+        tick = mt.symbol_info_tick(symbol)
+        report["stage"] = "NO_TICK"
+        if tick:
+            report.update(stage="INVALID_QUOTE", bid=tick.bid, ask=tick.ask)
+            if 0 < tick.bid <= tick.ask and math.isfinite(tick.ask) and tick.time > 0:
+                raw = time.time() - tick.time
+                report.update(stage="TICK_TIME", tick_age_seconds=round(raw, 3))
+                if -2 <= raw <= 15:
+                    report["offset_seconds"] = 0
+                    return tick
+                check(demo and symbol == "XAUUSD" and -2 <= raw + 7200 <= 15)
+                stamp = getattr(tick, "time_msc", 0)
+                check(stamp > 0 and stamp // 1000 == tick.time)
+                report.update(stage="WAIT_NEW_TICK", offset_seconds=7200,
+                              adjusted_age_seconds=round(raw + 7200, 3))
+                if first is None:
+                    first = stamp
+                elif stamp > first:
+                    return tick
+                else:
+                    check(stamp == first)
+        check(demo and time.monotonic() < end)
+        time.sleep(.1)
+
+
+def prepare(mt, p, closing=None, *, report=None, demo=False):
     if report is None:
         report = {}
     report["stage"] = "SYMBOL_SELECT"
@@ -70,19 +100,7 @@ def prepare(mt, p, closing=None, *, report=None):
     for field in ("volume_min", "volume_step", "trade_tick_size", "filling_mode",
                   "trade_stops_level", "point", "trade_mode", "trade_exemode"):
         report[field] = getattr(meta, field, None)
-    report["stage"] = "NO_TICK"
-    tick = mt.symbol_info_tick(symbol)
-    check(tick)
-    report.update(stage="INVALID_QUOTE", bid=tick.bid, ask=tick.ask,
-                  tick_age_seconds=round(time.time()-tick.time, 3))
-    check(0 < tick.bid <= tick.ask)
-    report["stage"] = "TICK_TIME"
-    check(
-        meta
-        and tick
-        and 0 < tick.bid <= tick.ask
-        and -2 <= time.time() - tick.time <= 15
-    )
+    tick = quote(mt, symbol, report, demo)
     report["stage"] = "VOLUME"
     volume = p["volume"]
     check(meta.volume_min <= volume <= meta.volume_max and meta.volume_step > 0)
@@ -240,7 +258,7 @@ def execute(mt, c, op, p):
         pos = position(mt, p)
         if pos is None:
             return status(mt, p)
-    request = prepare(mt, p, pos)
+    request = prepare(mt, p, pos, demo=c.get("manual_demo") is True)
     if op == "check":
         return dict(state="ready")
     account(mt, c)
