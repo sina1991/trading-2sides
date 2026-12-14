@@ -42,7 +42,7 @@ class Manual(Monitor):
 
     def toggle(self, i, enabled, ticket):
         with self.lock[i]:
-            require(not self.locked(self.load(i)))
+            require(i != 1 or not self.locked(self.load(i)))
             super().toggle(i, enabled, ticket)
 
     def identity(self, s, role):
@@ -214,7 +214,7 @@ class Manual(Monitor):
 
     def step(self,i):
         if i!=1:
-            return
+            return super().step(i)
         with self.lock[i]:
             s = self.load(i)
             if not self.locked(s):

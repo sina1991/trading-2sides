@@ -8,26 +8,30 @@ article,fieldset{min-width:0;flex:1 1 310px;background:#142337;border:1px solid 
 label{flex:1 1 130px;min-width:0}input,select{width:100%;direction:ltr;background:#091828;color:inherit;border:1px solid #456080}
 button,a,input,select{padding:9px;border-radius:9px;font:inherit}button,a{background:#204259;color:#ecfaff;border:none;cursor:pointer;text-decoration:none}
 .active,button{background:#6ce3c6;color:#10273a}button.stop{background:#ffa495}form{margin:12px 0}
-section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf}b{color:#78e6d0}bdi{overflow-wrap:anywhere}input[type=checkbox]{width:auto}h2,h3{margin:10px 0}details{margin-top:14px}
+.grid{gap:16px}article{box-shadow:0 6px 20px #0002}section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf}b{color:#78e6d0}bdi{overflow-wrap:anywhere}input[type=checkbox]{width:auto}h2,h3{margin:10px 0}details{margin-top:14px}
 </style>
 {% macro hidden(action,role='') %}<input type=hidden name=csrf value="{{csrf}}"><input type=hidden name=action value="{{action}}"><input type=hidden name=role value="{{role}}">{% endmacro %}
 {% set labels={'setup':'آماده‌سازی','armed':'منتظر سیگنال','paired':'جفت باز','day_limit':'توقف تا روز بعد','review':'توقف برای بررسی','ended':'پایان فاز','passed':'پاس شد','exhausted':'اتمام موجودی شخصی'} %}
 {% if manual %}<header><strong>MT5 · آزمون دستی دمو</strong><strong>ارسال سفارش دمو از فاز اول فعال است</strong></header>
 {% elif probe %}<header><strong dir=ltr>TWO SIDES / MT5</strong><strong>فقط ثبت حساب و تست اتصال · ارسال سفارش غیرفعال است</strong></header>
-<p>اتصال موفق فقط هویت حساب و دریافت موجودی را تأیید می‌کند. مجوز معامله بررسی نمی‌شود. ترمینال‌های این نصب برای فاز اول آماده شده‌اند.</p>
+<p>اتصال موفق فقط هویت حساب و دریافت موجودی را تأیید می‌کند. مجوز معامله بررسی نمی‌شود. هر فاز به دو ترمینال مستقل تنظیم‌شده روی VPS نیاز دارد.</p>
 {% elif direct %}<header><strong dir=ltr>TWO SIDES / MT5</strong><strong style="color:#ffb59a">اجرای مستقیم سفارش نزد بروکر</strong></header>
 <p>شروع فاز به سیستم اجازه می‌دهد با هر سیگنال معتبر تا سقف پنج جفت معامله کند. حساب شخصی بدون SL و TP باز می‌شود. در قطعی یا توقف برنامه ممکن است پوزیشن شخصی باز بماند. وضعیت هر دو ترمینال را کنترل کنید.</p>
 {% else %}<header><strong dir=ltr>TWO SIDES / PAPER LAB</strong><small>MT5 فقط خواندنی · بدون ارسال سفارش</small></header>{% endif %}
+<p dir=ltr>MT5 Lab {{lab_version}}</p>
 <h1>{{'فاز '+current|string if current else 'نمای کلی حساب‌ها'}}</h1>
 <nav><a class="{{'active' if not current}}" href="{{url_for('overview')}}">Overview</a>{% for n in [1,2,3] %}<a class="{{'active' if current==n}}" href="{{url_for('phase',i=n)}}">فاز {{n}}</a>{% endfor %}</nav>
+{% if not current %}
+<p>سه فاز مستقل با هدف‌های ۸٪، ۵٪ و ۶٪. ثبت حساب یا پایان یک فاز، فاز بعد را شروع نمی‌کند.</p>
+{% endif %}
 {% for i,s in phases.items() %}
 <section><header><h2>فاز {{i}} · {{labels.get(s.status,s.status)}}</h2><b>هدف {{[8,5,6][i-1]}}٪ · جفت {{s.count}} از ۵</b></header>
-{% if monitor and i==1 and s.status=='setup' %}
+{% if monitor and s.status=='setup' %}
 <p>پایش خودکار دو حساب · {{'فعال' if s.monitoring else 'متوقف'}}{% if not manual %} · فقط خواندن موجودی · بدون سفارش{% endif %}</p>
 {% if s.monitoring %}<small>بررسی هر حساب ۱۵ ثانیه پس از پاسخ موفق · هنگام قطع ارتباط فاصله بیشتر می‌شود. بازیابی پایش بعد از راه‌اندازی مجدد فعال است.</small>{% endif %}
 {% set t=s.get('trial',{}) %}
 {% set locked=t.state in ('requested','sending','closing','paired','review') %}
-{% if manual %}{% include 'manual.html' %}{% endif %}
+{% if manual and i==1 and current %}{% include 'manual.html' %}{% endif %}
 {% if current and not trial_form and not locked and not s.testing and s.accounts|length==2 and (s.monitoring or not s.polling) %}
 <form method=post>{{hidden('monitor_off' if s.monitoring else 'monitor_on')}}<input type=hidden name=ticket value="{{s.ticket}}"><button>{{'توقف پایش خودکار' if s.monitoring else 'فعال‌سازی پایش دائمی دو حساب'}}</button></form>
 {% elif s.polling and not s.monitoring %}<p>در انتظار پایان بررسی جاری</p>{% endif %}
@@ -37,6 +41,11 @@ section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf
 {% if s.exit_only and s.status=='paired' %}<p>ورود جدید مسدود است. فقط وضعیت خروج جفت پیگیری می‌شود. هر دو ترمینال را بررسی کنید.</p>{% endif %}
 {% if s.reason %}<strong>{{s.reason}}</strong>{% endif %}
 {% if s.target %}<p>هدف پراپ {{s.target}} · تغییر پراپ {{s.pnl}} · شخصی {{s.personal_pnl}} · روز {{s.day}} · باخت امروز {{s.losses}}</p>{% endif %}
+{% if not current %}
+<p><a href="{{url_for('phase',i=i)}}">مدیریت حساب‌ها و تنظیمات فاز {{i}}</a>
+ · پایش {{'فعال' if s.monitoring else 'متوقف'}} · اتصال {{s.quotes.values()|selectattr('connected')|list|length}} از ۲</p>
+{% if s.target %}<p>هدف موجودی پراپ {{s.target}} · سود باقی‌مانده {{s.target - s.quotes.get('prop',{}).get('balance',s.base|default(0))}}</p>{% endif %}
+{% endif %}
 <div class=grid>
 {% for role,name in [('prop','پراپ'),('personal','شخصی')] %}
 {% set a=s.accounts.get(role) %}{% set q=none if s.testing==role else s.quotes.get(role) %}

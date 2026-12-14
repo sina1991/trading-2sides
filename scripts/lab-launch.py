@@ -57,6 +57,11 @@ def main():
     )
     for role in ("Prop", "Personal"):
         os.environ["MT5_1_" + role.upper()] = f"C:\\{role}\\terminal64.exe"
+    # Phase one keeps its established paths. Additional slots never alias it.
+    for phase in (2, 3):
+        for role in ("Prop", "Personal"):
+            os.environ.setdefault(f"MT5_{phase}_{role.upper()}",
+                                  f"C:\\Phase{phase}{role}\\terminal64.exe")
     entry = {"probe": "lab.probe", "direct": "lab.direct", "paper": "lab.app"}
     os.execv(
         sys.executable,

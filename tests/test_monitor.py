@@ -170,3 +170,51 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual({k:v[0] for k,v in parser.values.items()}, {"prop":3,"personal":3})
         form.update(action="start",execute="broker")
         self.assertEqual(client.post("/phase/1",data=form,**args).status_code,403)
+
+    def test_three_phase_accounts_polling_and_isolation(self):
+        def read(i, role, c, op, params):
+            return dict(connected=True, login=c["login"], server=c["server"],
+                        currency="USD", balance=i*1000, equity=i*1000-1)
+        self.call.side_effect = read
+        for i in (2,3):
+            for role,n in (("prop",1),("personal",2)):
+                self.m.register(i,role,str(i*100+n),"Broker","mock")
+        for i in (1,2,3):
+            self.m.toggle(i,True,self.m.public(i)["ticket"])
+            self.m.step(i)
+            for _ in range(300):
+                if not self.m.public(i)["polling"]:
+                    break
+                time.sleep(.01)
+            self.assertEqual(self.m.public(i)["quotes"]["prop"]["balance"],i*1000)
+        self.m.toggle(2,False,self.m.public(2)["ticket"])
+        self.assertTrue(self.m.public(1)["monitoring"])
+        self.assertTrue(self.m.public(3)["monitoring"])
+        client=create(self.m,"fixture").test_client()
+        args=dict(base_url="http://127.0.0.1:8792",auth=("operator","fixture"))
+        overview=client.get("/",**args).text
+        for i in (1,3):
+            self.assertIn(f"{i*1000:.2f} USD",overview)
+            self.assertIn(f"/phase/{i}",overview)
+        page=client.get("/phase/2",**args).text
+        self.assertIn("name=password",page)
+        self.assertIn("monitor_on",page)
+        self.assertNotIn("Test BUY",page)
+
+    def test_phase_toggle_does_not_discard_other_phase_read(self):
+        # A phase-two settings update must not cancel an in-flight phase-one read.
+        for role,n in (("prop",21),("personal",22)):
+            self.m.register(2,role,str(n),"Broker","mock")
+        self.toggle()
+        entered,release=threading.Event(),threading.Event()
+        def delayed(*args):
+            entered.set()
+            release.wait(2)
+            return self.snapshot(*args)
+        self.call.side_effect=delayed
+        self.m.step(1)
+        self.assertTrue(entered.wait(1))
+        self.m.toggle(2,True,self.m.public(2)["ticket"])
+        release.set()
+        self.wait()
+        self.assertTrue(self.m.public(1)["quotes"]["prop"]["connected"])

@@ -43,6 +43,8 @@ def create(lab, token, operator=None):
     app.jinja_env.globals["monitor"] = monitor
     manual = monitor and getattr(lab, "manual", False) is True
     app.jinja_env.globals["manual"] = manual
+    from .version import VERSION
+    app.jinja_env.globals["lab_version"] = VERSION
     csrf = secrets.token_urlsafe(32)
 
     @app.before_request
