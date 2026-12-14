@@ -40,3 +40,14 @@ sudo systemctl daemon-reload
 sudo rm -f /opt/trading-2sides/{server.py,TwoSides.html,.managed}
 sudo rmdir /opt/trading-2sides
 ```
+
+## اتصال اختیاری به پنل مشترک x.30na.top
+
+برای سرویس فعال روی 8790 و نصب موجود 30na-login با TLS معتبر از ریشهٔ همین شاخه اجرا کنید.
+
+```bash
+clear
+sudo bash scripts/install-login.sh
+```
+
+این دستور با قفل نصب مشترک، سایت 30na-login-local، فهرست web/projects.html و projects.sqlite3 در /var/lib/30na-login را هماهنگ می‌کند. مسیر /trading-2sides/ با نشست مشترک باز می‌شود. بدون نشست باید 302 و زیرمسیر health باید 404 بدهد. مسیر مستقیم پورت عمومی ندارد. اگر پنل مرکزی بازسازی شد دستور را تکرار کنید. خطاهای بررسی بعد از تغییر باعث بازگرداندن فایل‌ها و تراکنش می‌شوند. اجرای مجدد با رکورد متفاوت متوقف می‌شود. حذف سرویس محلی ثبت پنل را حذف نمی‌کند.

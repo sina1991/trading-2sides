@@ -48,3 +48,5 @@ ssh -N -L 18790:127.0.0.1:8790 user@VPS
 مرورگر را روی [صفحهٔ شبیه‌ساز](http://127.0.0.1:18790/) باز کنید.
 
 [مدیریت و عیب‌یابی](docs/VPS.md) · [برنامهٔ MT5 و Overview](docs/MT5.md) · [راهنمای ایجنت](AGENTS.md) · [تغییرات](CHANGELOG.md)
+
+[ثبت اختیاری در پنل مشترک x.30na.top](docs/VPS.md) با اجرای `sudo bash scripts/install-login.sh` پس از نصب سرویس روی پورت 8790.
