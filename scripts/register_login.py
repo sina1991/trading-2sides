@@ -155,8 +155,23 @@ def register(site, state, lab=False):
     print('Registered', TITLE, URL)
 
 
+def login_domain(path):
+    domains = [line[7:] for line in path.read_text().splitlines() if line.startswith("domain=")]
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if len(domains) != 1 or len(domains[0]) > 253 or not re.fullmatch(
+        rf"(?:{label}\.)+{label}", domains[0]
+    ):
+        raise ValueError("Invalid shared login domain")
+    return domains[0]
+
+
 if __name__ == "__main__":
     if Path('/etc/nginx/sites-enabled/30na-login-local').resolve() != SITE:
         raise SystemExit('Existing 30na-login site required')
     import sys
+    DOMAIN = login_domain(Path("/etc/30na-login/local/installation"))
+    URL = f"https://{DOMAIN}/{SLUG}/"
+    if sys.argv[1:] == ["--domain"]:
+        print(DOMAIN)
+        sys.exit(0)
     register(SITE, STATE, sys.argv[1:]==['--lab'])

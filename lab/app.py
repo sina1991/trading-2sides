@@ -7,7 +7,7 @@ from flask import Flask, render_template, request, abort, redirect, Response
 from .engine import Lab, ROLES
 
 PREFIX = "/trading-2sides-lab"
-ORIGIN = "https://x.30na.top"
+ORIGIN = "https://" + os.environ.get("LAB_LOGIN_DOMAIN", "x.30na.top")
 
 
 def read_secret(path, home, name, directory=None):

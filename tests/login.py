@@ -32,3 +32,18 @@ with tempfile.TemporaryDirectory() as tmp:
         assert page.read_text().count(login.URL)==1 and 'HPR' in page.read_text()
         assert db.execute('SELECT * FROM projects').fetchall()==[(login.SLUG,login.TITLE,login.URL)]
     db.close()
+
+with tempfile.TemporaryDirectory() as tmp:
+    config = Path(tmp)/'installation'
+    for invalid in ['','trade.30na.top:8080','*','x\ndomain=y.example','a..b','a.example/path']:
+        config.write_text('domain='+invalid)
+        try:
+            login.login_domain(config)
+        except ValueError:
+            continue
+        raise AssertionError(invalid)
+    config.write_text('domain=trade.30na.top\noperator=operator@example.org\n')
+    login.DOMAIN = login.login_domain(config)
+    login.URL = f'https://{login.DOMAIN}/{login.SLUG}/'
+    conf, html = login.prepare('server_name trade.30na.top;\nlocation = /projects/ { }','<ul></ul>')
+    assert 'https://trade.30na.top/trading-2sides/' in html and 'x.30na.top' not in conf+html
