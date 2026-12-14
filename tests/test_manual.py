@@ -362,3 +362,11 @@ class ManualTests(unittest.TestCase):
             monitor.assert_not_called()
         self.assertEqual(self.trial()["state"], "review")
         self.assertFalse(self.ops)
+
+    def test_unavailable_history_requires_exact_live_identity(self):
+        m = self.delayed("empty")
+        m.history_deals_get = lambda **kwargs: None
+        m.history_orders_get = lambda **kwargs: None
+        self.assertEqual(self.run_pair()["evidence"], "exact_position")
+        self.assertEqual(self.trial()["state"], "paired")
+        self.assertEqual(len(self.mt["personal"].sent), 1)

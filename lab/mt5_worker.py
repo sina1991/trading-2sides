@@ -323,8 +323,6 @@ def confirm_demo(mt, c, p, req, record, closing):
             deals = mt.history_deals_get(position=x.identifier)
             if not deals:
                 deals = mt.history_deals_get(ticket=order)
-                if deals is None:
-                    continue
             if deals:
                 reason = "deal_conflict"
                 check(len(deals) == 1)
@@ -335,8 +333,6 @@ def confirm_demo(mt, c, p, req, record, closing):
                 evidence = "deal"
             else:
                 orders = mt.history_orders_get(ticket=order)
-                if orders is None:
-                    continue
                 if orders:
                     reason = "order_conflict"
                     check(len(orders) == 1)
