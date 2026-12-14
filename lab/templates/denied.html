@@ -1,0 +1,8 @@
+<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>دسترسی پنل MT5</title><style>body{background:#101b2b;color:#eff8ff;font:16px/2 Tahoma,sans-serif;max-width:620px;margin:10vh auto;padding:20px}code,a{color:#7fe6cc;overflow-wrap:anywhere}</style>
+<h2>دسترسی به پنل MT5 تأیید نشد</h2>
+<code dir=ltr>{{reason}}</code>
+{% if reason=='SSO_HEADERS_MISSING' %}<p>ورود مشترک شناسه یا ایمیل را به پنل تحویل نداده است. تنظیمات OAuth2 Proxy و Nginx را بررسی کنید.</p>
+{% else %}<p>هویت این نشست با اپراتور مجاز پنل مطابقت ندارد یا ایمیل در دسترس نیست. از حساب اپراتور وارد شوید.</p>
+{% if uuid %}<p>شناسهٔ حساب همین نشست برای تطبیق با Keycloak</p><code dir=ltr>{{uuid}}</code><p>شناسه را فقط روی سرور خود استفاده کنید.</p>{% endif %}{% endif %}
+<a href="/projects/">بازگشت به پروژه‌ها</a></html>

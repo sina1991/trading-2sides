@@ -1,0 +1,27 @@
+[Unit]
+Description=Two Sides private read-only phase lab
+Requires=twosides-demo.service
+After=twosides-demo.service
+PartOf=twosides-demo.service
+JoinsNamespaceOf=twosides-demo.service
+
+[Service]
+User=twosides-demo
+WorkingDirectory=/opt/twosides-lab
+Environment=HOME=/var/lib/twosides-demo
+EnvironmentFile=-/etc/twosides-lab/hpr.env
+LoadCredential=vault:/etc/twosides-lab/vault
+LoadCredential=operator:/etc/twosides-lab/operator
+ExecStart=/opt/twosides-lab/venv/bin/python -B /opt/twosides-lab/lab-launch.py
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+ReadWritePaths=/var/lib/twosides-demo
+UMask=0077
+LimitCORE=0
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
