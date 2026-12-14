@@ -1,0 +1,53 @@
+<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+{% if not current %}<meta http-equiv="refresh" content="15">{% endif %}
+<title>Two Sides | آزمایش فازها</title>
+<style>
+*{box-sizing:border-box}body{max-width:1060px;margin:3vw auto;padding:14px;background:#0b1524;color:#edf4ff;font:15px/1.9 Tahoma,sans-serif}
+nav,.grid,form,header{display:flex;flex-wrap:wrap;gap:12px;align-items:center}header{justify-content:space-between}
+article,fieldset{min-width:0;flex:1 1 310px;background:#142337;border:1px solid #2a4158;padding:18px;border-radius:16px;align-self:stretch}
+label{flex:1 1 130px;min-width:0}input,select{width:100%;direction:ltr;background:#091828;color:inherit;border:1px solid #456080}
+button,a,input,select{padding:9px;border-radius:9px;font:inherit}button,a{background:#204259;color:#ecfaff;border:none;cursor:pointer;text-decoration:none}
+.active,button{background:#6ce3c6;color:#10273a}button.stop{background:#ffa495}form{margin:12px 0}
+section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf}b{color:#78e6d0}bdi{overflow-wrap:anywhere}input[type=checkbox]{width:auto}h2,h3{margin:10px 0}details{margin-top:14px}
+</style>
+{% macro hidden(action,role='') %}<input type=hidden name=csrf value="{{csrf}}"><input type=hidden name=action value="{{action}}"><input type=hidden name=role value="{{role}}">{% endmacro %}
+{% set labels={'setup':'آماده‌سازی','armed':'منتظر سیگنال','paired':'جفت آزمایشی باز','day_limit':'توقف تا روز بعد','review':'توقف برای بررسی','ended':'پایان فاز','passed':'پاس شد','exhausted':'اتمام موجودی شخصی'} %}
+<header><strong dir=ltr>TWO SIDES / PAPER LAB</strong><small>MT5 فقط خواندنی · بدون ارسال سفارش</small></header>
+<h1>{{'فاز '+current|string if current else 'نمای کلی حساب‌ها'}}</h1>
+<nav><a class="{{'active' if not current}}" href="/">Overview</a>{% for n in [1,2,3] %}<a class="{{'active' if current==n}}" href="/phase/{{n}}">فاز {{n}}</a>{% endfor %}</nav>
+{% for i,s in phases.items() %}
+<section><header><h2>فاز {{i}} · {{labels.get(s.status,s.status)}}</h2><b>هدف {{[8,5,6][i-1]}}٪ · جفت {{s.count}} از ۵</b></header>
+{% if s.reason %}<strong>{{s.reason}}</strong>{% endif %}
+{% if s.target %}<p>هدف پراپ {{s.target}} · تغییر آزمایشی پراپ {{s.pnl}} · شخصی {{s.personal_pnl}} · روز {{s.day}} · باخت امروز {{s.losses}}</p>{% endif %}
+<div class=grid>
+{% for role,name in [('prop','پراپ'),('personal','شخصی')] %}
+{% set a=s.accounts.get(role) %}{% set q=s.quotes.get(role) %}
+<article><header><h3>{{name}}</h3><b>{{'متصل' if q and q.connected else 'قطع یا منقضی' if q else 'تست نشده' if a else 'ثبت نشده'}}</b></header>
+{% if a %}<bdi dir=ltr>{{a.number}} · {{a.server}}</bdi>{% endif %}
+{% if q %}<p>بررسی · {{q.checked|utc}}</p>{% endif %}
+{% if q and q.connected %}<p>{{q.kind}} · اتصال از {{q.since|utc}}</p>بالانس <b>{{q.balance}}</b> · اکوییتی <b>{{q.equity}}</b> {{q.currency}}{% endif %}
+{% if current %}
+{% if s.status=='setup' %}<details {{'open' if not a}}><summary>{{'جایگزینی حساب' if a else 'ثبت حساب'}}</summary>
+<form method=post autocomplete=off>{{hidden('register',role)}}<label>شماره حساب<input name=login inputmode=numeric required></label><label>سرور بروکر<input name=server required></label><label>رمز Investor<input type=password name=password autocomplete=new-password required></label><button>ثبت حساب</button></form></details>{% endif %}
+{% if a %}<form method=post>{{hidden('test',role)}}<button>تست اتصال {{name}}</button></form>{% endif %}
+{% if role in s.pair %}{% set x=s.pair[role] %}<p>آزمایشی · {{x.intent.side}} · {{x.intent.volume}} لات · {{x.result}}</p>SL {{x.intent.sl}} · TP {{x.intent.tp}}{% endif %}
+{% endif %}</article>{% endfor %}</div>
+{% if current %}
+{% if s.status=='setup' %}
+<h3>تنظیمات اجرای آزمایشی</h3><p>هر دو اتصال را قبل از شروع تست کنید. مبالغ برحسب ارز همان حساب است. TP پراپ تا هدف فاز محاسبه می‌شود.</p>
+<form method=post>{{hidden('start')}}
+{% for role,name in [('prop','پراپ'),('personal','شخصی')] %}
+<fieldset><legend>{{name}}</legend>
+{% for k,label in [('symbol','نماد'),('volume','حجم لات'),('sl','حد ضرر مبلغی'),('tp','حد سود مبلغی'),('deviation','انحراف مجاز به پوینت')] %}
+{% if k!='tp' or role=='personal' %}<label>{{label}}<input required name="{{role}}_{{k}}" {% if k!='symbol' %}type=number min=0 step="{{'1' if k=='deviation' else 'any'}}"{% endif %}></label>{% endif %}{% endfor %}</fieldset>{% endfor %}
+<label>روز بروکر<input name=day type=date required></label><button>شروع فاز آزمایشی</button></form>
+{% endif %}
+{% if s.status in ['armed','paired','day_limit'] %}<form method=post>{{hidden('stop')}}<button class=stop>توقف و ارجاع به بررسی</button><a href="/phase/{{i}}">تازه‌سازی</a></form>{% endif %}
+{% if s.status in ['armed','day_limit'] %}<form method=post>{{hidden('next')}}<label>تأیید شروع روز بعد بروکر<input type=date name=day required></label><button>ثبت روز جدید</button></form>{% endif %}
+{% if s.status=='paired' %}
+<form method=post>{{hidden('settle')}}<input type=hidden name=id value="{{s.pair.prop.intent.id}}">
+<label>خروج پراپ<select name=outcome required><option value="">انتخاب</option><option>W</option><option>L</option></select></label>
+<label>تغییر خالص شخصی با علامت<input name=net type=number step=.01 required></label>
+<label><input required type=checkbox name=confirmed value=yes> بسته شدن هر دو سمت آزمایشی تأیید شد</label><button>ثبت نتیجه</button></form>{% endif %}
+<h3>رویدادها</h3>{% for t,msg in s.history[-20:]|reverse %}<div dir=ltr>{{t|utc}} · {{msg}}</div>{% endfor %}
+{% endif %}</section>{% endfor %}

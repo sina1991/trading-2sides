@@ -52,3 +52,5 @@ ssh -N -L 18790:127.0.0.1:8790 user@VPS
 [ثبت اختیاری در پنل مشترک x.30na.top](docs/VPS.md) با اجرای `sudo bash scripts/install-login.sh` پس از نصب سرویس روی پورت 8790.
 
 [پیش‌نمایش توسعهٔ دو ترمینال MT5 دمو و Overview](docs/DEMO.md)
+
+[پنل مستقل سه فاز و تست موتور Paper](docs/PHASE-LAB.md) · اتصال MT5 فقط‌خواندنی است.
