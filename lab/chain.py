@@ -6,7 +6,7 @@ from pathlib import Path
 from .app import main
 from .broker import Direct, run_snapshot, probe_error, ProbeFailure
 from .monitor import later
-from .engine import ROLES, require
+from .engine import ROLES, require, initial
 from . import phase_policy
 from .probe import observe, terminal_count
 
@@ -232,6 +232,29 @@ class Chain(Direct):
             self.review_due[i] = self.clock() + (30 if empty else 60)
             self.save(i,s,"broker inspection "+s["status"] if release or previous != empty else None)
 
+    def start_fresh_after_review(self, i):
+        """Archive a stopped demo chain after checking both broker accounts."""
+        with self.lock[i]:
+            require(not self.running_trial())
+            status = self.load(i)["status"]
+            require(status in ("armed", "day_limit", "review"))
+            if status != "review":
+                self.stop(i)
+            self.reconcile(i)
+            old = self.load(i)
+            require(old["status"] == "review" and old.get("inspection", {}).get("empty") is True)
+            archived = {key: value for key, value in old.items()
+                        if key not in ("accounts", "archives", "trial", "trial_history")}
+            archived["archived_at"] = self.clock()
+            fresh = initial()
+            fresh.update(accounts=old["accounts"], archives=old.get("archives", []) + [archived])
+            for key in ("trial", "trial_history"):
+                if key in old:
+                    fresh[key] = old[key]
+            self.cancel[i].clear()
+            self.save(i, fresh, "stopped chain archived after both demo accounts verified flat")
+            self.start_auto(i)
+
     def resume_reconciled(self, i):
         with self.lock[i]:
             self.reconcile(i)
@@ -344,6 +367,12 @@ class Chain(Direct):
                 return
             spec = self.market(i, self.load(i))
             cfg = phase_policy.settings(i, spec["loss"])
+            state = self.load(i)
+            limit = round(state["quotes"]["prop"]["balance"] * .02, 2)
+            if cfg["prop"]["sl"] > limit:
+                state["reason"] = f"SL {cfg['prop']['sl']:.2f} USD > 2% risk limit {limit:.2f} USD"
+                self.save(i, state, "fresh start blocked by per-trade risk limit")
+                return
             self.start(i, cfg, spec["day"])
             s = self.load(i)
             s.pop("inspection",None)
@@ -353,6 +382,7 @@ class Chain(Direct):
 
     def public(self, i):
         data = super().public(i)
+        data["archived_count"] = len(data.pop("archives", []))
         data["policy"] = dict(prop_volume=phase_policy.PROP_VOLUME,
                               personal_volume=phase_policy.settings(i,120)["personal"]["volume"],
                               distance=phase_policy.STOP_DISTANCE,

@@ -15,6 +15,10 @@
 {% if s.preflights %}{% for role,result in s.preflights.items() %}<p><bdi>{{role}} · {{result.state}} {{ "مارجین ناکافی" if result.retcode==10019 }} · {{result.stage|default('—')}} · retcode {{result.retcode|default('—')}}</bdi></p>{% endfor %}{% endif %}
 {% if s.inspection %}<p>بررسی {{s.inspection.checked|utc}} · {{'هر دو حساب خالی‌اند' if s.inspection.empty else 'خالی بودن حساب‌ها تأیید نشد'}}</p>
 {% for role,row in s.inspection.accounts.items() %}<p>{{role}} · {{row.state}} {{row.diagnostic|default("")}} · معلق {{row.pending|default('—')}}{% for x in row.positions|default([]) %}<br><bdi>{{x.symbol}} {{x.side}} {{x.volume}} · Entry {{x.price}} · SL {{x.sl}} · TP {{x.tp}} · P/L {{x.pnl}}</bdi>{% endfor %}</p>{% endfor %}{% endif %}
+{% if s.archived_count %}<p>زنجیره‌های بایگانی‌شده {{s.archived_count}}</p>{% endif %}
+{% if current and (s.status in ('armed','day_limit') or (s.status=='review' and s.inspection and s.inspection.empty)) %}
+<form method=post>{{hidden('chain_start_fresh')}}<button name=confirm value=demo>قطع زنجیره و شروع از اول</button></form>
+{% endif %}
 {% if current and s.status=='review' %}
 <form method=post>{{hidden('chain_inspect')}}<button name=confirm value=demo>بررسی واقعی هر دو حساب</button></form>
 {% if s.inspection and s.inspection.empty and not s.pair and s.closed and ((s.closed[-1].incomplete and s.resume_reconciled) or s.resume_restart) %}

@@ -506,3 +506,25 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(self.lab.load(1)["status"], "armed")
         self.assertEqual(len(mt.sent), 1)
         self.assertFalse(self.mt[1,"personal"].sent)
+
+    def test_fresh_start_archives_review_and_reads_new_balance(self):
+        mt = self.stopped_before_confirmation()
+        mt.history_deals_get = lambda *a, **k: ()
+        mt.a.balance = 6100
+        self.lab.start_fresh_after_review(1)
+        s = self.lab.load(1)
+        self.assertEqual((s["status"], s["base"], s["target"], s["count"]),
+                         ("armed", 6100, 6588, 0))
+        self.assertEqual(s["archives"][0]["count"], 1)
+        self.assertTrue(s["archives"][0]["pair"])
+        self.assertEqual(len(mt.sent), 1)
+
+    def test_fresh_start_keeps_risk_limit(self):
+        mt = self.stopped_before_confirmation()
+        mt.a.balance = 5900
+        self.lab.start_fresh_after_review(1)
+        s = self.lab.load(1)
+        self.assertEqual(s["status"], "setup")
+        self.assertIn("118.00", s["reason"])
+        self.assertEqual(len(s["archives"]), 1)
+        self.assertEqual(len(mt.sent), 1)
