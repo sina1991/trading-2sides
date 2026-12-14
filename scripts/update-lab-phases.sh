@@ -19,11 +19,19 @@ try:
     c.request("GET","/demo",headers={"Authorization":"Basic "+base64.b64encode(b"operator:"+token).decode()})
     r=c.getresponse()
     page=r.read(262144).decode()
+    chain_panel = False
+    if r.status == 404:
+        c.close()
+        c=http.client.HTTPConnection("127.0.0.1",8792,timeout=5)
+        c.request("GET","/",headers={"Authorization":"Basic "+base64.b64encode(b"operator:"+token).decode()})
+        r=c.getresponse()
+        page=r.read(262144).decode()
+        chain_panel = "MT5 · زنجیرهٔ سه فاز دمو" in page
     if r.status!=200: raise SystemExit("Local dashboard unavailable")
     if any(marker in page for marker in ("منتظر سیگنال","جفت باز","توقف تا روز بعد")):
         raise SystemExit("A phase is active. Stop and inspect before updating.")
     trials=re.findall(r"<bdi>[^<]+ · (?:BUY|SELL) · ([a-z]+) · ",page)
-    if not trials or trials[0] not in ("closed","reconciled","blocked"):
+    if not chain_panel and (not trials or trials[0] not in ("closed","reconciled","blocked")):
         raise SystemExit("Finish and verify the current manual trial before update")
 finally:
     c.close()
