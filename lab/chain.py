@@ -46,6 +46,15 @@ class Chain(Direct):
     def __init__(self, path, key, **kwargs):
         super().__init__(path, key, transport=kwargs.pop("transport", transport), **kwargs)
         self.review_due = {}
+        self.preparation_due = {}
+
+    def register(self, i, *args, **kwargs):
+        with self.lock[i]:
+            super().register(i, *args, **kwargs)
+            self.preparation_due[i] = 0
+            s = self.load(i)
+            s.pop("margin_report",None)
+            self.save(i,s)
 
 
 
@@ -96,6 +105,7 @@ class Chain(Direct):
                 if not s.get("pair") and not s.get("closed"):
                     s.update(status="setup",reason="",count=0,last=0)
                     s.pop("preflights",None)
+                    self.preparation_due.pop(i,None)
                 else:
                     # An interrupted chain with attempted orders needs accounting review.
                     # Never silently restart or discard confirmed fills.
@@ -120,6 +130,7 @@ class Chain(Direct):
             require(all(r in s["accounts"] for r in ROLES))
             rows = []
             specs = {}
+            loss = None
             for role in ROLES:
                 stage = "SESSION"
                 try:
@@ -127,12 +138,14 @@ class Chain(Direct):
                     q = self.transport(i,role,c,"snapshot",{})
                     require(q["connected"] and str(q["login"]) == c["login"]
                             and q["server"] == c["server"] and q["currency"] == "USD")
-                    s["quotes"][role] = dict(connected=True, checked=self.clock(), since=self.clock(),
+                    s["quotes"][role] = dict(connected=True, checked=self.clock(), since=s["quotes"].get(role,{}).get("since",self.clock()),
                                               currency="USD",balance=q["balance"],equity=q["equity"])
                     stage = "SPEC"
                     spec = self.transport(i,role,c,"spec",dict(symbol="XAUUSD"))
                     require(spec["state"] == "spec")
                     specs[role] = spec["day"]
+                    if role == "prop":
+                        loss = spec["loss"]
                     cfg = phase_policy.settings(i,spec["loss"])
                     for side in ("BUY","SELL"):
                         stage = side
@@ -150,8 +163,10 @@ class Chain(Direct):
             if len(set(specs.values())) > 1:
                 rows.append(dict(role="MT5",side="—",state="blocked",stage="DAY_MISMATCH"))
             ok = len(rows)==4 and all(x["state"]=="ready" for x in rows)
-            s["margin_report"] = dict(checked=self.clock(), rows=rows, ok=ok)
-            self.save(i,s,"margin check ready" if ok else "margin check blocked")
+            previous = s.get("margin_report",{}).get("ok")
+            s["margin_report"] = dict(checked=self.clock(), rows=rows, ok=ok, loss=loss)
+            self.preparation_due[i] = self.clock()+90
+            self.save(i,s,("margin check ready" if ok else "margin check blocked") if previous != ok else None)
             return ok
 
     def start_auto(self, i):
@@ -173,6 +188,18 @@ class Chain(Direct):
                               personal_volume=phase_policy.settings(i,120)["personal"]["volume"],
                               distance=phase_policy.STOP_DISTANCE,
                               target_percent=phase_policy.TARGET_PERCENT[i])
+        if data["status"]=="setup":
+            for key in ("base","target","inspection","preflights"):
+                data.pop(key,None)
+            data["day"] = ""
+            q = data["quotes"].get("prop",{})
+            if q.get("connected"):
+                base = q["balance"]
+                goal = round(base*(1+phase_policy.TARGET_PERCENT[i]/100),2)
+                data["preview"] = dict(balance=base,goal=goal,tp=round(goal-base,2))
+            data["preparing"] = len(data["accounts"]) == 2 and (self.preparation_due.get(i)==0 or (i==1 and i not in self.preparation_due))
+            if i not in self.preparation_due:
+                data.pop("margin_report",None)
         closed = data.get("closed", [])
         data["chain_rows"] = [
             dict(number=n+1, result="L" if pair["prop"]["net"] < 0 else "W",
@@ -194,6 +221,10 @@ class Chain(Direct):
                     self.reconcile(i)
                 return
             if s["status"] == "setup":
+                if all(r in s["accounts"] for r in ROLES) and (i == 1 or s.get("monitoring") or self.preparation_due.get(i) == 0):
+                    if self.clock() >= self.preparation_due.get(i,0):
+                        self.check_margin(i)
+                        return
                 if s.get("monitoring") and all(r in s["accounts"] for r in ROLES):
                     if any(self.clock()-s["quotes"].get(r, {}).get("checked", 0) >= 15 for r in ROLES):
                         for r in ROLES:

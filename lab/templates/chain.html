@@ -20,11 +20,11 @@
 {% if s.inspection and s.inspection.empty and not s.pair and not s.closed %}
 <form method=post>{{hidden('chain_release')}}<label><input required type=checkbox name=confirm value=demo>بازگشت به آماده‌سازی پس از بررسی دوبارهٔ حساب‌ها</label><button>رفع توقف پیش از ورود</button></form>
 {% endif %}{% endif %}
-{% if current and s.status in ('setup','review') and s.accounts|length==2 %}
-<form method=post>{{hidden('margin_check')}}<button>بررسی مارجین هر دو جهت بدون ارسال سفارش</button></form>
-{% endif %}
-{% if s.margin_report %}
-<h4>آخرین بررسی پیش از شروع · {{s.margin_report.checked|utc}} · {{'موفق' if s.margin_report.ok else 'شروع مسدود است'}}</h4>
+{% if s.preview %}<p>برآورد شروع با موجودی {{s.preview.balance}} · هدف {{s.preview.goal}} · TP اولیه {{s.preview.tp}} USD</p>{% endif %}
+{% if s.status=='setup' and not s.margin_report and s.accounts|length==2 %}<p>بررسی خودکار حساب‌ها در انتظار تکمیل است.</p>{% endif %}
+{% if s.margin_report and s.status=='setup' %}
+<h4>بررسی خودکار آمادگی حساب‌ها · {{s.margin_report.checked|utc}} · {{'موفق' if s.margin_report.ok else 'شروع مسدود است'}}</h4>
+{% if s.margin_report.loss %}<p>زیان برآوردی پراپ در SL برابر {{s.margin_report.loss}} USD</p>{% endif %}
 {% for x in s.margin_report.rows %}
 <p><bdi>{{x.role}} {{x.side}} {{x.volume}} · {{x.state}} {{x.stage}} {{x.retcode}} {{x.diagnostic}}</bdi>
 {% if x.diagnostic=='DEMO_PIN_MISMATCH' %}شمارهٔ حساب ثبت‌شده با حساب مجاز این نقش در سرور متفاوت است.{% endif %}

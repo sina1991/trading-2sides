@@ -33,7 +33,7 @@ try:
     trials=re.findall(r"<bdi>[^<]+ · (?:BUY|SELL) · ([a-z]+) · ",page)
     if not chain_panel and (not trials or trials[0] not in ("closed","reconciled","blocked")):
         raise SystemExit("Finish and verify the current manual trial before update")
-    if chain_panel and "توقف برای بررسی" in page:
+    if chain_panel:
         # Bootstrap the installed chain via its own read-only test endpoint.
         from urllib.parse import urlencode
         origin="http://127.0.0.1:8792"
@@ -44,7 +44,7 @@ try:
         response=session.getresponse()
         phase=response.read().decode()
         if response.status!=200: raise SystemExit("Cannot verify phase one")
-        if "توقف برای بررسی" in phase:
+        if "توقف برای بررسی" in phase or "آماده‌سازی" in phase:
             csrf=re.search(r'name=csrf value="([^"]+)"',phase)
             if not csrf: raise SystemExit("Missing form token")
             for role in ("prop","personal"):

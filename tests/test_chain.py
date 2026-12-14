@@ -293,3 +293,17 @@ class ChainTests(unittest.TestCase):
         self.assertEqual((row["role"],row["stage"],row["diagnostic"]),
                          ("personal","SESSION","DEMO_PIN_MISMATCH"))
         self.assertFalse(any(m.sent for m in self.mt.values()))
+
+    def test_automatic_readiness_and_fresh_target(self):
+        s=self.lab.load(1)
+        s.update(base=100,target=108)
+        self.lab.save(1,s)
+        self.lab.step(1)
+        page=self.lab.public(1)
+        self.assertEqual(page["preview"]["goal"],6480)
+        self.assertNotIn("target",page)
+        self.assertTrue(page["margin_report"]["ok"])
+        self.assertEqual(page["status"],"setup")
+        self.assertFalse(any(m.sent for m in self.mt.values()))
+        self.lab.register(1,"personal","999","MetaQuotes-Demo","fake")
+        self.assertNotIn("margin_report",self.lab.public(1))
