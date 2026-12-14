@@ -11,6 +11,10 @@ _cached = None
 _until = 0
 
 
+class FeedPending(ValueError):
+    """Retryable absence of a usable market snapshot."""
+
+
 def parse(raw):
     if type(raw["isOpen"]) is not bool:
         raise ValueError("invalid state")
@@ -41,7 +45,7 @@ def build(rows, now):
     closed = [c for c in bars if not c["is_open"]][-3:]
     end = int(now // 60) * 60
     if [c["time"] for c in closed] != [end - 180, end - 120, end - 60]:
-        raise ValueError("no fresh consecutive closed M1 bars")
+        raise FeedPending("M1_PENDING")
     a, b, c = closed
     height = b["high"] - b["low"]
     events = []
@@ -72,6 +76,8 @@ def chart():
                              headers={"Accept": "application/json"})
                 res = conn.getresponse()
                 raw = res.read(1000001)
+                if res.status in (408, 429) or 500 <= res.status < 600:
+                    raise FeedPending("HTTP_" + str(res.status))
                 if res.status != 200 or len(raw) > 1000000:
                     raise ValueError("Biquote response rejected")
                 rows = json.loads(raw)["bars"]

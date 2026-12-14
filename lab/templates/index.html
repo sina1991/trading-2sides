@@ -1,5 +1,5 @@
 <!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-{% if monitor and not trial_form and current and (phases[current].monitoring or phases[current].polling) %}<meta http-equiv="refresh" content="5">{% elif probe and current and phases[current].testing %}<meta http-equiv="refresh" content="3">{% elif not current %}<meta http-equiv="refresh" content="15">{% endif %}
+{% if chain and current and phases[current].status in ('armed','paired','day_limit') %}<meta http-equiv=refresh content=10>{% elif monitor and not trial_form and current and (phases[current].monitoring or phases[current].polling) %}<meta http-equiv="refresh" content="5">{% elif probe and current and phases[current].testing %}<meta http-equiv="refresh" content="3">{% elif not current %}<meta http-equiv="refresh" content="15">{% endif %}
 <title>Two Sides | مدیریت فازها</title>
 <style>
 *{box-sizing:border-box}body{max-width:1060px;margin:3vw auto;padding:14px;background:#0b1524;color:#edf4ff;font:15px/1.9 Tahoma,sans-serif}

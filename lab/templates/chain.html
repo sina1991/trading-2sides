@@ -2,6 +2,7 @@
 <h3>وضعیت پروژه و زنجیرهٔ فاز {{i}}</h3>
 <p>مسیر ثبت‌شده <bdi>{{s.path or 'هنوز معامله‌ای بسته نشده'}}</bdi> · روز بروکر {{s.day or 'در شروع خودکار تعیین می‌شود'}}</p>
 {% if s.status=='day_limit' %}<strong>دو باخت امروز ثبت شده است. ورود بعدی پس از تغییر روز بروکر خودکار فعال می‌شود.</strong>
+{% elif s.status=='armed' and s.feed_wait %}<strong>در انتظار دادهٔ تازهٔ M1 · {{s.feed_wait.code}} · تلاش بعدی {{s.feed_wait.retry_at|utc}}</strong>
 {% elif s.status=='armed' %}<strong>در انتظار سیگنال تازهٔ Immediate برای پوزیشن {{s.next_position}} از ۵</strong>
 {% elif s.status=='paired' %}<strong>جفت شمارهٔ {{s.count}} باز است؛ خروج شخصی تابع بسته‌شدن پراپ است.</strong>
 {% elif s.status=='review' %}<strong>بازیابی اتصال و بررسی حساب‌ها خودکار است. ورود متوقف است.  نتیجهٔ بررسی بروکر را در پایین ببینید.</strong>{% endif %}

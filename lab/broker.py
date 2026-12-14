@@ -4,6 +4,8 @@ import json, math, os, subprocess, threading, time
 from pathlib import Path
 from .engine import Lab, ROLES, OPPOSITE, require
 from . import feeds
+from .immediate import FeedPending
+from http.client import HTTPException
 
 
 def call(i, role, c, op, p):
@@ -383,7 +385,23 @@ class Direct(Lab):
                         abs(s["quotes"][role]["balance"] - s[base] - s[net]) < 0.005
                     )
                 s["stage"] = "HPR"
-                hit = feeds.signal((source or self.source)(), self.clock())
+                wait = s.get("feed_wait", {})
+                if self.clock() < wait.get("retry_at", 0):
+                    return
+                try:
+                    chart = (source or self.source)()
+                except (FeedPending, OSError, HTTPException) as exc:
+                    if not getattr(self, "chain", False):
+                        raise
+                    code = str(exc) if isinstance(exc, FeedPending) else "NETWORK"
+                    n = wait.get("attempts", 0) + 1
+                    delay = 30 if code == "HTTP_429" else min(30, 2 ** min(n, 5))
+                    s["feed_wait"] = dict(code=code, attempts=n, retry_at=self.clock()+delay)
+                    self.save(i, s, "feed waiting " + code if code != wait.get("code") else None)
+                    return
+                hit = feeds.signal(chart, self.clock())
+                if s.pop("feed_wait", None):
+                    self.save(i, s, "feed recovered")
                 if hit and hit[0] > max(s["last"], s["armed_at"]):
                     s["stage"] = "risk limit"
                     loss = s["settings"]["prop"]["sl"]

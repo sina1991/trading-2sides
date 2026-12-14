@@ -235,3 +235,30 @@ class ChainTests(unittest.TestCase):
                              data=dict(action="test",role=role,csrf=token),**args).status_code,303)
         self.assertEqual(self.lab.load(1)["status"],"review")
         self.assertEqual(len(self.lab.load(1)["quotes"]),2)
+
+    def test_delayed_candle_at_minute_boundary(self):
+        from lab.immediate import build
+        from datetime import datetime, timezone
+        self.start(1)
+        rows=[dict(openTime=datetime.fromtimestamp(t,timezone.utc).isoformat(),
+                   isOpen=False,open=10,close=10,low=9,high=11) for t in (360,420,480)]
+        self.lab.step(1,lambda:build(rows,self.now))
+        s=self.lab.load(1)
+        self.assertEqual((s["status"],s["count"],s["feed_wait"]["code"]),("armed",0,"M1_PENDING"))
+        self.assertFalse(any(m.sent for m in self.mt.values()))
+        self.now+=4
+        self.lab.step(1,lambda:payload(600))
+        self.assertEqual(self.lab.load(1)["status"],"paired")
+        self.assertNotIn("feed_wait",self.lab.load(1))
+
+    def test_feed_timeout_backoff_and_invalid_data(self):
+        self.start(1)
+        def timeout():
+            raise TimeoutError()
+        self.lab.step(1,timeout)
+        self.lab.step(1,lambda:self.fail("early retry"))
+        self.assertEqual(self.lab.load(1)["feed_wait"]["code"],"NETWORK")
+        self.now+=5
+        self.lab.step(1,lambda:{"strategy":"bad"})
+        self.assertEqual(self.lab.load(1)["status"],"review")
+        self.assertFalse(any(m.sent for m in self.mt.values()))
