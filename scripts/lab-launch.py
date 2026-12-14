@@ -41,14 +41,18 @@ def main():
     if not desktop:
         raise SystemExit("Missing virtual display session")
     os.environ.update(desktop)
+    wine11 = os.getenv("TWOSIDES_WINE11") == "1"
+    wine = "/opt/wine-devel/bin/wine" if wine11 else "/usr/bin/wine"
+    if wine11:
+        os.environ["PATH"] = "/opt/wine-devel/bin:" + os.environ["PATH"]
     keys = Path(os.environ["CREDENTIALS_DIRECTORY"])
     os.environ.update(
         LAB_KEY_FILE=str(keys / "vault"),
         LAB_OPERATOR_FILE=str(keys / "operator"),
-        WINEPREFIX=str(home / ".wine"),
+        WINEPREFIX=str(home / (".wine11" if wine11 else ".wine")),
         WINEDEBUG="-all",
         MT5_READER_CMD=json.dumps(
-            ["/usr/bin/wine", r"C:\Python311\python.exe", "reader.py"]
+            [wine, r"C:\Python311\python.exe", "reader.py"]
         ),
     )
     for role in ("Prop", "Personal"):
