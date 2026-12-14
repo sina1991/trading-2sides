@@ -61,7 +61,7 @@ class Probe(Direct):
             super().register(i, *args, **kwargs)
             self.tokens[i] = secrets.token_hex(16)
 
-    def queue(self, i, role, ticket):
+    def queue(self, i, role, ticket, session=False):
         with self.lock[i]:
             state = self.load(i)
             require(role in ROLES and role in state["accounts"] and state["status"] == "setup")
@@ -69,27 +69,40 @@ class Probe(Direct):
                 return
             self.tokens[i] = secrets.token_hex(16)
             count = terminal_count(i, role)
-            if count > 1 or (count and (i, role) in self.blocked):
+            if count > 1 or (count and (i, role) in self.blocked and not session):
                 state["quotes"][role] = dict(connected=False, checked=self.clock(),
                                               diagnostic="TERMINAL_STILL_RUNNING")
                 self.save(i, state, role + " retry blocked")
                 return
+            if session and count != 1:
+                state["quotes"][role] = dict(connected=False, checked=self.clock(),
+                                              diagnostic="NO_RUNNING_TERMINAL")
+                self.save(i, state, role + " terminal not running")
+                return
             self.busy[i] = role
             try:
-                threading.Thread(target=self._finish, args=(i, role, state), daemon=True).start()
+                threading.Thread(target=self._finish, args=(i, role, state, session), daemon=True).start()
             except Exception:
                 self.busy.pop(i, None)
                 raise
 
-    def _finish(self, i, role, state):
+    def _finish(self, i, role, state, session):
         try:
-            ok = self.check(i, state, role)
+            if session:
+                # The worker must not receive the stored password for a session read.
+                c = state["accounts"][role]
+                view = dict(state, accounts={role: dict(login=c["login"], server=c["server"])})
+                ok = self.check(i, view, role)
+                state["quotes"][role]["session"] = True
+            else:
+                ok = self.check(i, state, role)
             with self.lock[i]:
                 if ok:
                     self.blocked.discard((i, role))
                 else:
                     self.blocked.add((i, role))
-                self.save(i, state, role + (" connected" if ok else " disconnected"))
+                label = " session" if session else ""
+                self.save(i, state, role + label + (" connected" if ok else " disconnected"))
         finally:
             with self.lock[i]:
                 self.busy.pop(i, None)

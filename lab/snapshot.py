@@ -8,8 +8,10 @@ def snapshot(mt, terminal, c):
     if not os.path.isfile(terminal):
         return {"failure": "TERMINAL_MISSING"}
     try:
-        if not mt.initialize(terminal, login=int(c["login"]), server=c["server"],
-                             password=c["password"], timeout=40000, portable=True):
+        options = {}
+        if "password" in c:
+            options.update(login=int(c["login"]), server=c["server"], password=c["password"])
+        if not mt.initialize(terminal, timeout=40000, portable=True, **options):
             code = mt.last_error()[0]
             return {"failure": "INIT", "code": code if type(code) is int else 0}
         info = mt.terminal_info()

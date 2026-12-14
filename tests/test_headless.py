@@ -173,3 +173,38 @@ def account_info():
                 runtime.queue(1, "prop", runtime.public(1)["ticket"])
             self.assertEqual(m.call_count, 1)
             self.assertEqual(runtime.public(1)["quotes"]["prop"]["diagnostic"], "TERMINAL_STILL_RUNNING")
+
+    def test_existing_session(self):
+        import time
+        runtime = probe.Probe(self.root / "db", Fernet.generate_key())
+        self.addCleanup(runtime.db.close)
+        runtime.register(1, "prop", "11", "Broker", "fixture")
+        def read():
+            runtime.queue(1, "prop", runtime.public(1)["ticket"], session=True)
+            for _ in range(100):
+                if not runtime.public(1)["testing"]:
+                    break
+                time.sleep(.01)
+            return runtime.public(1)["quotes"]["prop"]
+        with patch.object(probe, "terminal_count", return_value=0) as count, patch.object(probe, "call") as worker:
+            self.assertFalse(read()["connected"])
+            count.return_value = 2
+            self.assertFalse(read()["connected"])
+            worker.assert_not_called()
+            count.return_value = 1
+            runtime.blocked.add((1, "prop"))
+            worker.return_value = dict(login="11", server="Broker", currency="USD",
+                                       balance=6000, equity=5990, connected=True)
+            self.assertEqual(read()["balance"], 6000)
+            self.assertNotIn("password",worker.call_args.args[2])
+            self.assertEqual(runtime.load(1)["accounts"]["prop"]["password"],"fixture")
+            worker.return_value["login"]="22"
+            self.assertFalse(read()["connected"])
+        from lab.snapshot import snapshot
+        terminal = self.root / "terminal64.exe"
+        terminal.touch()
+        mock = Terminal(11, 0)
+        with patch.object(mock, "initialize", return_value=True) as init:
+            result = snapshot(mock,str(terminal),dict(login="11",server="Broker"))
+            init.assert_called_once_with(str(terminal), timeout=40000, portable=True)
+            self.assertTrue(result["connected"])

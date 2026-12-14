@@ -34,12 +34,12 @@ section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf
 {% if q %}<p>بررسی · {{q.checked|utc}}</p>{% endif %}
 {% if probe and q and q.diagnostic %}<p>کد خطای اتصال <bdi dir=ltr>{{q.diagnostic}}</bdi></p>{% endif %}
 {% if probe and not (q and q.connected) %}<p>موجودی (Balance) — · اکوییتی (Equity) —</p>{% endif %}
-{% if q and q.connected %}<p>{% if not direct %}{{q.kind}} ·{% endif %} اتصال از {{q.since|utc}}</p>موجودی (Balance) <b dir=ltr>{{ "%.2f"|format(q.balance) }} {{q.currency}}</b> · اکوییتی (Equity) <b dir=ltr>{{ "%.2f"|format(q.equity) }} {{q.currency}}</b>{% endif %}
+{% if q and q.connected and q.session %}<small>نشست فعال تأیید شد · رمز ذخیره‌شده بررسی نشد</small>{% endif %}{% if q and q.connected %}<p>{% if not direct %}{{q.kind}} ·{% endif %} اتصال از {{q.since|utc}}</p>موجودی (Balance) <b dir=ltr>{{ "%.2f"|format(q.balance) }} {{q.currency}}</b> · اکوییتی (Equity) <b dir=ltr>{{ "%.2f"|format(q.equity) }} {{q.currency}}</b>{% endif %}
 {% if direct and role in s.pair %}{% set order=s.pair[role] %}<p dir=ltr>{{order.intent.symbol}} · {{order.intent.side}} · {{order.intent.volume}} · {{order.result|default("pending")}}</p>{% if order.open %}<small>سفارش {{order.open.order_id}} · کد {{order.open.code}} · حجم گزارش‌شده {{order.open.volume}}</small>{% endif %}{% if order.receipt %}<p dir=ltr>Position {{order.receipt.position}}{% if role=="prop" %} · SL {{order.receipt.stop_price}} · TP {{order.receipt.target_price}}{% endif %}</p>{% endif %}{% endif %}
 {% if current and not s.testing %}
 {% if s.status=='setup' %}<details {{'open' if not a}}><summary>{{'جایگزینی حساب' if a else 'ثبت حساب'}}</summary>
 <form method=post autocomplete=off>{{hidden('register',role)}}<label>شماره حساب<input name=login inputmode=numeric required></label><label>سرور بروکر<input name=server required></label><label>{{"رمز معاملاتی MT5" if direct else "رمز Investor"}}<input type=password name=password autocomplete=new-password required></label><button>ثبت حساب</button></form></details>{% endif %}
-{% if a and (not direct or s.status=='setup') %}<form method=post>{{hidden('test',role)}}{% if probe %}<input type=hidden name=ticket value="{{s.ticket}}">{% endif %}<button>تست اتصال {{name}}</button></form>{% endif %}
+{% if a and (not direct or s.status=='setup') %}<form method=post>{{hidden('test',role)}}{% if probe %}<input type=hidden name=ticket value="{{s.ticket}}">{% endif %}<button>تست اتصال {{name}}</button>{% if probe %}<button name=mode value=session>خواندن موجودی از ترمینال باز</button>{% endif %}</form>{% endif %}
 {% if not direct and role in s.pair %}{% set x=s.pair[role] %}<p>{{x.intent.side}} · {{x.intent.volume}} لات · {{x.result}}</p>SL {{x.intent.sl}} · TP {{x.intent.tp}}{% endif %}
 {% endif %}</article>{% endfor %}</div>
 {% if current %}

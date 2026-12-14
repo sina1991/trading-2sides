@@ -128,7 +128,7 @@ def create(lab, token, operator=None):
                     lab.register(i, f["role"], f["login"], f["server"], f["password"])
                 elif action == "test":
                     if probe:
-                        lab.queue(i, f["role"], f["ticket"])
+                        lab.queue(i, f["role"], f["ticket"], session=f.get("mode") == "session")
                     else:
                         lab.test(i, f["role"])
                 elif action == "start":
