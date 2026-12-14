@@ -144,6 +144,50 @@ if __name__ == "__main__":
 '''
 
 
+POSITIONS = r"""
+def positions(mt, path, pin):
+    import time
+    try:
+        if not mt.initialize(path, portable=True, timeout=8000):
+            return {"error":"INIT"}
+        flags = permissions(mt,path,pin)
+        if "error" in flags:
+            return flags
+        live, pending = mt.positions_get(), mt.orders_get()
+        if live is None or pending is None:
+            return {"error":"TRADE_STATE_UNKNOWN"}
+        result = dict(open_count=len(live), pending_count=len(pending),
+                      positions=[dict(symbol=p.symbol, side="BUY" if p.type==0 else "SELL",
+                                      volume=p.volume, price=p.price_open, sl=p.sl, tp=p.tp,
+                                      pnl=p.profit, ours=p.magic==20301991) for p in live])
+        try:
+            now = int(time.time())
+            deals = mt.history_deals_get(now-86400, now+14400)
+            if deals is None:
+                raise ValueError()
+            ids = {d.position_id for d in deals if d.magic==20301991 and d.symbol=="XAUUSD"}
+            result["recent_deals"] = [dict(entry=d.entry, side=d.type, volume=d.volume,
+                price=d.price, profit=d.profit, reason=d.reason, time_msc=d.time_msc)
+                for d in deals if d.position_id in ids and d.position_id][-8:]
+        except Exception:
+            result["history"] = "UNKNOWN"
+        if "error" in permissions(mt,path,pin):
+            return {"error":"SESSION_CHANGED"}
+        return result
+    finally:
+        mt.shutdown()
+
+if __name__ == "__main__":
+    print(json.dumps(positions(mt,*json.loads(sys.stdin.buffer.readline(2048)))),flush=True)
+"""
+
+
+def positions_source():
+    return (WORKER.split("def inspect(")[0]
+            + WORKER[WORKER.index("def permissions("):WORKER.index("def focus(")]
+            + POSITIONS)
+
+
 DRY = r"""
 def dry(mt, path, pin, role):
     report = {"stage": "INIT"}
@@ -236,6 +280,9 @@ def check(enable):
         cmd = ["/opt/wine-devel/bin/wine", r"C:\Python311\python.exe", "-c", WORKER]
         if path != "C:\\" + role.capitalize() + "\\terminal64.exe":
             return {"error":"WRONG_PATH"}
+        if mode == "positions":
+            cmd[-1] = positions_source()
+            return run_snapshot(cmd, [path, pin], timeout=25)
         if mode == "dry":
             cmd[-1] = DRY_SOURCE
             return run_snapshot(cmd, [path, pin, role.lower()], timeout=26)
@@ -251,6 +298,10 @@ def check(enable):
         return run_snapshot(cmd, [path, pin, mode], timeout=26)
 
     roles = ("PROP", "PERSONAL")
+    if sys.argv[2:] == ["--positions"]:
+        for role in roles:
+            print(role, call(role, "positions"), flush=True)
+        return
     if sys.argv[2:] == ["--check-buy"]:
         ready = True
         for role in roles:
@@ -283,7 +334,7 @@ def check(enable):
 
 
 def main():
-    if sys.argv[1:] not in ([], ["--enable-demo-algo"], ["--check-buy"]):
+    if sys.argv[1:] not in ([], ["--enable-demo-algo"], ["--check-buy"], ["--positions"]):
         raise SystemExit("Use no arguments or --enable-demo-algo")
     import fcntl
     lock = open("/run/lock/twosides-permissions.lock", "a")

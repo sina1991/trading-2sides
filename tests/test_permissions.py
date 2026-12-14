@@ -114,3 +114,23 @@ class Permissions(unittest.TestCase):
             self.mt.problem = "check"
             self.assertEqual(run()["retcode"],1)
         self.assertFalse(self.mt.sent)
+
+    def test_positions(self):
+        from types import SimpleNamespace as NS
+        src = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts/check-permissions.py"))
+        worker = src["positions_source"]()
+        self.assertNotIn("order_send",worker)
+        scope = {"__name__":"test"}
+        with patch.dict(sys.modules,MetaTrader5=self.mt):
+            exec(worker,scope)
+        def read():
+            return scope["positions"](self.mt,r"C:\Prop\terminal64.exe",
+                                      hashlib.sha256(b"11").hexdigest())
+        self.mt.pos = NS(symbol="XAUUSD",type=0,volume=.01,price_open=3703.71,
+                         sl=3699,tp=3711,profit=1,magic=20301991)
+        self.assertEqual(read()["positions"][0]["sl"],3699)
+        self.mt.pos = None
+        self.assertEqual(read()["open_count"],0)
+        self.mt.positions_get = lambda: None
+        self.assertEqual(read()["error"],"TRADE_STATE_UNKNOWN")
+        self.assertFalse(self.mt.sent)
