@@ -190,6 +190,7 @@ class Lab:
             s.update(
                 settings=clean,
                 status="armed",
+                reason="",
                 day=day,
                 base=base,
                 target=round(base * (1 + (8, 5, 6)[i - 1] / 100), 2),

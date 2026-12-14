@@ -530,3 +530,11 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(s["margin_report"]["prop_volume"], .78)
         self.assertEqual(len(s["archives"]), 1)
         self.assertEqual(len(mt.sent), 1)
+
+    def test_successful_start_clears_previous_block_notice(self):
+        state = self.lab.load(1)
+        state["reason"] = "old risk limit notice"
+        self.lab.save(1, state)
+        self.start(1)
+        state = self.lab.load(1)
+        self.assertEqual((state["status"], state["reason"]), ("armed", ""))
