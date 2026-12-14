@@ -1,12 +1,20 @@
 """Connection-only commissioning of Direct. The worker only receives 'probe'."""
 from .app import main
-from .broker import Direct, call
+from .broker import Direct, call, ProbeFailure
 
 
 def observe(i, role, credentials, op, params):
     if op != "snapshot" or params:
         raise ValueError("connection test only")
-    return call(i, role, credentials, "probe", {})
+    result = call(i, role, credentials, "probe", {})
+    failure = result.get("failure")
+    if failure == "INIT":
+        code = result.get("code")
+        if type(code) is int and -100000 <= code <= 0:
+            raise ProbeFailure(f"MT5_INIT {code}")
+    if failure in ("TERMINAL_OFFLINE", "NO_ACCOUNT", "IDENTITY_MISMATCH"):
+        raise ProbeFailure(failure)
+    return result
 
 
 class Probe(Direct):

@@ -91,3 +91,17 @@ class Headless(unittest.TestCase):
         resp = client.post("/phase/1", **args, data=dict(action="start", csrf=csrf, execute="broker"),
                            headers={"Origin":args["base_url"]})
         self.assertEqual(resp.status_code, 403)
+
+    def test_numeric_failure_only(self):
+        runtime = probe.Probe(self.root / "probe", Fernet.generate_key())
+        self.addCleanup(runtime.db.close)
+        term = Terminal(11, 0)
+        term.initialize = lambda *a, **k: False
+        term.last_error = lambda: (-10005, "private text")
+        runtime.register(1, "prop", "11", "Broker", "fixture")
+        with patch.object(probe, "call", side_effect=lambda i,r,c,op,p: mt5_worker.run(term, "test", c, op, p)):
+            self.assertFalse(runtime.test(1, "prop"))
+            state = runtime.public(1)
+            self.assertEqual(state["quotes"]["prop"]["diagnostic"], "MT5_INIT -10005")
+            self.assertNotIn("private text", str(state))
+            self.assertEqual(term.sent, [])

@@ -253,16 +253,27 @@ def execute(mt, c, op, p):
 
 def run(mt, terminal, c, op, p):
     try:
-        check(
-            mt.initialize(
+        initialized = mt.initialize(
                 terminal,
                 login=int(c["login"]),
                 server=c["server"],
                 password=c["password"],
-                timeout=15000,
+                timeout=40000 if op == "probe" else 15000,
                 portable=True,
             )
-        )
+        if op == "probe":
+            if not initialized:
+                code = mt.last_error()[0]
+                return {"failure": "INIT", "code": code if type(code) is int else 0}
+            info = mt.terminal_info()
+            if not info or not info.connected:
+                return {"failure": "TERMINAL_OFFLINE"}
+            a = mt.account_info()
+            if not a:
+                return {"failure": "NO_ACCOUNT"}
+            if str(a.login) != c["login"] or a.server != c["server"]:
+                return {"failure": "IDENTITY_MISMATCH"}
+        check(initialized)
         return execute(mt, c, op, p)
     finally:
         mt.shutdown()
@@ -271,7 +282,9 @@ def run(mt, terminal, c, op, p):
 if __name__ == "__main__":
     try:
         import MetaTrader5 as mt
-
+    except Exception:
+        sys.exit(3)
+    try:
         print(json.dumps(run(mt, *json.load(sys.stdin)), allow_nan=False))
     except ValueError:
         sys.exit(2)

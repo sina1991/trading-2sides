@@ -20,6 +20,17 @@ def call(i, role, c, op, p):
     )
     cmd = json.loads(os.environ["MT5_READER_CMD"])
     require(isinstance(cmd, list) and cmd[-1] == "reader.py")
+    if op == "probe":
+        # Wine children can keep inherited stdout pipes open after Python exits.
+        with os.fdopen(os.memfd_create("probe"), "w+b") as output:
+            result = subprocess.run(
+                cmd[:-1] + ["mt5_worker.py"],
+                input=json.dumps([path, c, op, p]).encode(),
+                cwd=Path(__file__).parent, stdout=output,
+                stderr=subprocess.DEVNULL, timeout=50, check=True,
+            )
+            output.seek(0)
+            return json.loads(output.read(8192))
     result = subprocess.run(
         cmd[:-1] + ["mt5_worker.py"],
         input=json.dumps([path, c, op, p]).encode(),
@@ -33,6 +44,24 @@ def call(i, role, c, op, p):
         raise ValueError("MT5 identity or contract mismatch")
     result.check_returncode()
     return json.loads(result.stdout)
+
+
+class ProbeFailure(Exception):
+    pass
+
+
+def probe_error(exc):
+    if isinstance(exc, ProbeFailure):
+        return exc.args[0]
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return "WINE_TIMEOUT"
+    if isinstance(exc, subprocess.CalledProcessError):
+        return {2: "WORKER_VALIDATION", 3: "MODULE_IMPORT"}.get(exc.returncode, "WORKER_EXIT")
+    if isinstance(exc, KeyError):
+        return "SLOT_CONFIG"
+    if isinstance(exc, OSError):
+        return "WINE_LAUNCH"
+    return "INVALID_RESPONSE"
 
 
 class Direct(Lab):
@@ -61,8 +90,10 @@ class Direct(Lab):
             )
             info = {k: q[k] for k in ("balance", "equity", "currency")}
             info.update(connected=True, since=old.get("since", self.clock()))
-        except Exception:
+        except Exception as exc:
             info = dict(connected=False)
+            if getattr(self, "probe", False):
+                info["diagnostic"] = probe_error(exc)
         s["quotes"][role] = dict(info, checked=self.clock())
         return info["connected"]
 

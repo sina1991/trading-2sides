@@ -31,6 +31,7 @@ section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf
 <article>{% if direct and role=="personal" %}<small>ورود معکوس و خروج تابع پراپ · بدون حد مستقل</small>{% endif %}<header><h3>{{name}}</h3><b>{{'متصل' if q and q.connected else 'قطع یا منقضی' if q else 'تست نشده' if a else 'ثبت نشده'}}</b></header>
 {% if a %}<bdi dir=ltr>{{a.number}} · {{a.server}}</bdi>{% endif %}
 {% if q %}<p>بررسی · {{q.checked|utc}}</p>{% endif %}
+{% if probe and q and q.diagnostic %}<p>کد خطای اتصال <bdi dir=ltr>{{q.diagnostic}}</bdi></p>{% endif %}
 {% if q and q.connected %}<p>{% if not direct %}{{q.kind}} ·{% endif %} اتصال از {{q.since|utc}}</p>بالانس <b>{{q.balance}}</b> · اکوییتی <b>{{q.equity}}</b> {{q.currency}}{% endif %}
 {% if direct and role in s.pair %}{% set order=s.pair[role] %}<p dir=ltr>{{order.intent.symbol}} · {{order.intent.side}} · {{order.intent.volume}} · {{order.result|default("pending")}}</p>{% if order.open %}<small>سفارش {{order.open.order_id}} · کد {{order.open.code}} · حجم گزارش‌شده {{order.open.volume}}</small>{% endif %}{% if order.receipt %}<p dir=ltr>Position {{order.receipt.position}}{% if role=="prop" %} · SL {{order.receipt.stop_price}} · TP {{order.receipt.target_price}}{% endif %}</p>{% endif %}{% endif %}
 {% if current %}
