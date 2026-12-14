@@ -18,6 +18,9 @@ def account(mt, c, *, probe=False):
     a = mt.account_info()
     if not info or not info.connected or not a:
         raise ConnectionError()
+    if c.get("manual_demo"):
+        check(a.trade_mode == mt.ACCOUNT_TRADE_MODE_DEMO and a.server == "MetaQuotes-Demo"
+              and a.currency == "USD")
     if not probe:
         check(info.trade_allowed and not info.tradeapi_disabled)
         check(a.trade_allowed and a.trade_expert)
@@ -138,7 +141,9 @@ def status(mt, p):
             check(pos.sl == p["stop_price"] and pos.tp == p["target_price"])
         else:
             check(p["role"] == "personal" and pos.sl == 0 and pos.tp == 0)
-        return dict(state="open", ticket=pos.ticket)
+        return dict(state="open", ticket=pos.ticket, floating=float(getattr(pos, "profit", 0)),
+                    entry_price=float(getattr(pos, "price_open", 0)),
+                    entry_ms=int(getattr(pos, "time_msc", 0)))
     history = mt.history_deals_get(position=p["position"])
     if not history:
         raise ConnectionError()
@@ -166,6 +171,7 @@ def status(mt, p):
     )
     return dict(
         state="closed",
+        exit_price=sum(getattr(d, "price", 0) * d.volume for d in outgoing) / p["volume"],
         closed_at=max(d.time_msc for d in outgoing),
         reason=reason,
         net=round(sum(d.profit + d.commission + d.swap + d.fee for d in history), 2),
@@ -173,7 +179,18 @@ def status(mt, p):
 
 
 def execute(mt, c, op, p):
-    a = account(mt, c, probe=op == "probe")
+    if c.get("manual_demo") and op in ("check", "status"):
+        a = account(mt, c, probe=True)
+        if op == "check":
+            info = mt.terminal_info()
+            if info.tradeapi_disabled or not info.trade_allowed:
+                return dict(state="TERMINAL_TRADING_DISABLED")
+            if not a.trade_allowed or not a.trade_expert:
+                return dict(state="ACCOUNT_TRADING_DISABLED")
+    else:
+        a = account(mt, c, probe=op == "probe")
+    if c.get("manual_demo"):
+        check(p["symbol"] == "XAUUSD" and p["volume"] == 0.01 and p["role"] == c["role"])
     if op == "ready":
         empty(mt)
         check(p["symbol"] and mt.symbol_select(p["symbol"], True))
@@ -188,12 +205,15 @@ def execute(mt, c, op, p):
             connected=True,
         )
     if op == "status":
-        return status(mt, p)
+        result = status(mt, p)
+        if c.get("manual_demo"):
+            result.update(balance=a.balance, equity=a.equity)
+        return result
     check(op in ("check", "open", "close"))
     close = op == "close"
     pos = None
     if close:
-        check(p["role"] == "personal")
+        check(p["role"] == "personal" or (c.get("manual_demo") and p["role"] == "prop"))
         pos = position(mt, p)
         if pos is None:
             return status(mt, p)
@@ -209,9 +229,13 @@ def execute(mt, c, op, p):
             time.time() < p["deadline"]
             and abs(account(mt, c).balance - p["balance"]) < 0.005
         )
+    account(mt, c)
+    sent = time.time_ns() // 1000000
     response = mt.order_send(request)
+    elapsed = time.time_ns() // 1000000 - sent
     check(response is not None)
     record = dict(
+        sent_ms=sent, duration_ms=elapsed, price=float(getattr(response, "price", 0)),
         code=int(response.retcode),
         order_id=int(response.order),
         deal=int(response.deal),
@@ -245,7 +269,11 @@ def execute(mt, c, op, p):
         if p["role"] == "prop":
             record.update(stop_price=request["sl"], target_price=request["tp"])
         check(record["position"] > 0 and record["order_id"] > 0)
-        check(status(mt, dict(p, **record))["state"] == "open")
+        observed = status(mt, dict(p, **record))
+        check(observed["state"] == "open")
+        if c.get("manual_demo"):
+            record["entry_ms"] = observed["entry_ms"]
+            record["price"] = observed["entry_price"] or record["price"]
         return dict(record, state="filled", side=p["side"], id=p["id"])
     except Exception:
         return dict(record, state="unconfirmed")
@@ -253,6 +281,9 @@ def execute(mt, c, op, p):
 
 def run(mt, terminal, c, op, p):
     try:
+        if c.get("manual_demo"):
+            check(mt.initialize(terminal, timeout=8000, portable=True))
+            return execute(mt, c, op, p)
         initialized = mt.initialize(
                 terminal,
                 login=int(c["login"]),

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Existing headless connection tests only. Never migrate active trading.
 set -euo pipefail
+[[ ! -e /etc/systemd/system/twosides-lab.service.d/59-demo-test.conf ]] || { echo "Demo test installed. Inspect both terminals first."; exit 1; }
 cd "$(dirname "$0")/.."
 . /etc/os-release
 [[ $EUID == 0 && $ID == ubuntu && $VERSION_ID == 24.04 && $(uname -m) == x86_64 ]]

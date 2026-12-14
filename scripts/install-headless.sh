@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fresh dedicated VPS only. No account login, execution permission or order.
 set -euo pipefail
+[[ ! -e /etc/systemd/system/twosides-lab.service.d/59-demo-test.conf ]] || { echo "Demo test installed. Inspect both terminals first."; exit 1; }
 umask 022
 cd "$(dirname "$0")/.."
 [[ $EUID == 0 && $(uname -m) == x86_64 ]] || exit 1

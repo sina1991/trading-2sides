@@ -1,5 +1,5 @@
 <!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-{% if monitor and current and (phases[current].monitoring or phases[current].polling) %}<meta http-equiv="refresh" content="5">{% elif probe and current and phases[current].testing %}<meta http-equiv="refresh" content="3">{% elif not current %}<meta http-equiv="refresh" content="15">{% endif %}
+{% if monitor and not trial_form and current and (phases[current].monitoring or phases[current].polling) %}<meta http-equiv="refresh" content="5">{% elif probe and current and phases[current].testing %}<meta http-equiv="refresh" content="3">{% elif not current %}<meta http-equiv="refresh" content="15">{% endif %}
 <title>Two Sides | مدیریت فازها</title>
 <style>
 *{box-sizing:border-box}body{max-width:1060px;margin:3vw auto;padding:14px;background:#0b1524;color:#edf4ff;font:15px/1.9 Tahoma,sans-serif}
@@ -12,7 +12,8 @@ section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf
 </style>
 {% macro hidden(action,role='') %}<input type=hidden name=csrf value="{{csrf}}"><input type=hidden name=action value="{{action}}"><input type=hidden name=role value="{{role}}">{% endmacro %}
 {% set labels={'setup':'آماده‌سازی','armed':'منتظر سیگنال','paired':'جفت باز','day_limit':'توقف تا روز بعد','review':'توقف برای بررسی','ended':'پایان فاز','passed':'پاس شد','exhausted':'اتمام موجودی شخصی'} %}
-{% if probe %}<header><strong dir=ltr>TWO SIDES / MT5</strong><strong>فقط ثبت حساب و تست اتصال · ارسال سفارش غیرفعال است</strong></header>
+{% if manual %}<header><strong>MT5 · آزمون دستی دمو</strong><strong>ارسال سفارش دمو از فاز اول فعال است</strong></header>
+{% elif probe %}<header><strong dir=ltr>TWO SIDES / MT5</strong><strong>فقط ثبت حساب و تست اتصال · ارسال سفارش غیرفعال است</strong></header>
 <p>اتصال موفق فقط هویت حساب و دریافت موجودی را تأیید می‌کند. مجوز معامله بررسی نمی‌شود. ترمینال‌های این نصب برای فاز اول آماده شده‌اند.</p>
 {% elif direct %}<header><strong dir=ltr>TWO SIDES / MT5</strong><strong style="color:#ffb59a">اجرای مستقیم سفارش نزد بروکر</strong></header>
 <p>شروع فاز به سیستم اجازه می‌دهد با هر سیگنال معتبر تا سقف پنج جفت معامله کند. حساب شخصی بدون SL و TP باز می‌شود. در قطعی یا توقف برنامه ممکن است پوزیشن شخصی باز بماند. وضعیت هر دو ترمینال را کنترل کنید.</p>
@@ -22,9 +23,12 @@ section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf
 {% for i,s in phases.items() %}
 <section><header><h2>فاز {{i}} · {{labels.get(s.status,s.status)}}</h2><b>هدف {{[8,5,6][i-1]}}٪ · جفت {{s.count}} از ۵</b></header>
 {% if monitor and i==1 and s.status=='setup' %}
-<p>پایش خودکار دو حساب · {{'فعال' if s.monitoring else 'متوقف'}} · فقط خواندن موجودی · بدون سفارش</p>
+<p>پایش خودکار دو حساب · {{'فعال' if s.monitoring else 'متوقف'}}{% if not manual %} · فقط خواندن موجودی · بدون سفارش{% endif %}</p>
 {% if s.monitoring %}<small>بررسی هر حساب ۱۵ ثانیه پس از پاسخ موفق · هنگام قطع ارتباط فاصله بیشتر می‌شود. بازیابی پایش بعد از راه‌اندازی مجدد فعال است.</small>{% endif %}
-{% if current and not s.testing and s.accounts|length==2 and (s.monitoring or not s.polling) %}
+{% set t=s.get('trial',{}) %}
+{% set locked=t.state in ('requested','sending','closing','paired','review') %}
+{% if manual %}{% include 'manual.html' %}{% endif %}
+{% if current and not trial_form and not locked and not s.testing and s.accounts|length==2 and (s.monitoring or not s.polling) %}
 <form method=post>{{hidden('monitor_off' if s.monitoring else 'monitor_on')}}<input type=hidden name=ticket value="{{s.ticket}}"><button>{{'توقف پایش خودکار' if s.monitoring else 'فعال‌سازی پایش دائمی دو حساب'}}</button></form>
 {% elif s.polling and not s.monitoring %}<p>در انتظار پایان بررسی جاری</p>{% endif %}
 {% endif %}
@@ -48,7 +52,7 @@ section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf
 {% elif role in s.polling %}<small>در حال دریافت اطلاعات بروکر</small>{% endif %}
 {% if q and q.connected %}<p>خواندن موفق پیاپی {{q.samples}}</p>{% endif %}
 {% endif %}
-{% if current and not s.testing and not s.monitoring and not s.polling %}
+{% if current and not trial_form and not s.testing and not s.monitoring and not s.polling %}
 {% if s.status=='setup' %}<details {{'open' if not a}}><summary>{{'جایگزینی حساب' if a else 'ثبت حساب'}}</summary>
 <form method=post autocomplete=off>{{hidden('register',role)}}<label>شماره حساب<input name=login inputmode=numeric required></label><label>سرور بروکر<input name=server required></label><label>{{"رمز معاملاتی MT5" if direct else "رمز Investor"}}<input type=password name=password autocomplete=new-password required></label><button>ثبت حساب</button></form></details>{% endif %}
 {% if a and (not direct or s.status=='setup') %}<form method=post>{{hidden('test',role)}}{% if probe %}<input type=hidden name=ticket value="{{s.ticket}}">{% endif %}<button>تست اتصال {{name}}</button>{% if probe %}<button name=mode value=session>خواندن موجودی از ترمینال باز</button>{% endif %}</form>{% endif %}

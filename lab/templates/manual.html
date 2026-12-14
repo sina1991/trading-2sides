@@ -1,0 +1,34 @@
+<article>
+<h3>آزمون یک جفت · XAUUSD · هر طرف ۰٫۰۱ لات</h3>
+<p>جهت دکمه برای پراپ است. شخصی پس از تأیید پراپ در جهت عکس باز می‌شود و حد مستقل ندارد. قطع سرویس می‌تواند یک سمت را باز بگذارد.</p>
+{% if t %}
+<bdi>{{t.created|utc}} · {{t.side}} · {{t.state}} · {{t.stage}}</bdi>
+<p>حد ضرر {{t.sl}} و حد سود {{t.tp}} دلار · اختلاف قیمت شخصی منهای پراپ {{t.price_gap|default('—')}} · فاصلهٔ ارسال {{t.delay_ms|default('—')}} ms · فاصلهٔ خروج {{t.exit_delay_ms|default('—')}} ms</p>
+{% for r,name in [('prop','پراپ'),('personal','شخصی')] %}
+{% set leg=t.legs.get(r,{}) %}{% set a=leg.get('open',{}) %}{% set q=leg.get('status',{}) %}
+<p>{{name}} · <bdi>{{leg.get('intent',{}).side}} {{a.state}} {{a.code}} {{q.state}} {{q.reason}}</bdi>
+{% if a.sent_ms %} · ارسال {{(a.sent_ms/1000)|utc}} · پاسخ {{a.duration_ms}} ms{% endif %}
+{% if a.entry_ms %} · ورود {{(a.entry_ms/1000)|utc}}{% endif %}
+· قیمت ورود {{a.price|default('—')}} · خروج {{q.exit_price|default('—')}} · سود و زیان {{q.net|default(q.floating|default('—'))}} USD</p>
+{% endfor %}
+{% if t.state=='review' or t.warning %}<strong style="color:#ffa495">هر دو ترمینال را فوراً بررسی کنید. احتمال باقی ماندن پوزیشن باز وجود دارد. ورود جدید مسدود است.</strong>{% endif %}
+{% if t.state=='blocked' %}<p>بررسی پیش از ورود ناموفق بود. سفارش ارسال نشد. مجوز معامله، قیمت و وضعیت هر دو ترمینال را بررسی کنید.</p>{% endif %}
+{% if current and t.state=='paired' and not t.close_requested %}
+<form method=post action="{{url_for('phase',i=1)}}">{{hidden('demo_close')}}<input type=hidden name=id value="{{t.id}}"><button class=stop name=confirm value=demo>Close Pair</button></form>
+{% endif %}
+{% endif %}
+{% if current and s.monitoring and not locked %}
+{% if trial_form %}
+<form method=post action="{{url_for('phase',i=1)}}">{{hidden('demo_open')}}<input type=hidden name=ticket value="{{s.ticket}}">
+<label>ضرر پراپ (USD)<input required type=number min=0.01 step=0.01 name=sl></label>
+<label>سود پراپ (USD)<input required type=number min=0.01 step=0.01 name=tp></label>
+<label>انحراف پراپ (point)<input required type=number min=0 name=dev_prop></label>
+<label>انحراف شخصی (point)<input required type=number min=0 name=dev_personal></label>
+<label><input required type=checkbox name=confirm value=demo> ارسال یک جفت سفارش دمو را تأیید می‌کنم</label>
+<button name=side value=BUY>Test BUY</button><button name=side value=SELL>Test SELL</button>
+</form>
+{% else %}<a href="{{url_for('demo')}}">فرم آزمون دستی دمو</a>{% endif %}
+{% endif %}
+{% if s.trial_history %}<details><summary>آزمون‌های پیشین</summary>
+{% for old in s.trial_history|reverse %}<p dir=ltr>{{old.created|utc}} · {{old.side}} · {{old.state}} · {% for leg in old.legs.values() %}{{leg.get('status',{}).net|default('—')}} USD {% endfor %}</p>{% endfor %}</details>{% endif %}
+</article>

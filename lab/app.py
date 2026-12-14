@@ -41,6 +41,8 @@ def create(lab, token, operator=None):
     app.jinja_env.globals["probe"] = probe
     monitor = probe and getattr(lab, "monitor", False) is True
     app.jinja_env.globals["monitor"] = monitor
+    manual = monitor and getattr(lab, "manual", False) is True
+    app.jinja_env.globals["manual"] = manual
     csrf = secrets.token_urlsafe(32)
 
     @app.before_request
@@ -116,6 +118,13 @@ def create(lab, token, operator=None):
             "index.html", phases={i: lab.public(i) for i in (1, 2, 3)}
         )
 
+    @app.get(prefix + "/demo")
+    def demo():
+        if not manual:
+            abort(404)
+        return render_template("index.html", phases={1: lab.public(1)}, current=1,
+                               csrf=csrf, trial_form=True)
+
     @app.route(prefix + "/phase/<int:i>", methods=["GET", "POST"])
     def phase(i):
         if i not in (1, 2, 3):
@@ -124,6 +133,15 @@ def create(lab, token, operator=None):
             f = request.form
             try:
                 action = f["action"]
+                if manual and action in ("demo_open", "demo_close"):
+                    if i != 1 or f.get("confirm") != "demo":
+                        abort(400)
+                    if action == "demo_open":
+                        lab.submit(f["side"], f["ticket"], float(f["sl"]), float(f["tp"]),
+                                   {r: int(f["dev_" + r]) for r in ROLES})
+                    else:
+                        lab.close_pair(f["id"])
+                    return redirect(request.path, 303)
                 if monitor and action in ("monitor_on", "monitor_off"):
                     lab.toggle(i, action == "monitor_on", f["ticket"])
                     return redirect(request.path, 303)

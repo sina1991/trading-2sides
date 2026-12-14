@@ -116,6 +116,10 @@ class Probe(Direct):
 
 if __name__ == "__main__":
     if os.getenv("TWOSIDES_MONITOR") == "1":
+        if os.getenv("TWOSIDES_DEMO_TEST") == "1":
+            from .manual import Manual
+            main(Manual, "direct.sqlite")
+            raise SystemExit
         from .monitor import Monitor
         main(Monitor, "direct.sqlite")
     else:

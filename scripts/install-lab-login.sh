@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Upgrade only the existing private lab. Do not restart the simulator or MT5.
 set -euo pipefail
+[[ ! -e /etc/systemd/system/twosides-lab.service.d/59-demo-test.conf ]] || { echo "Demo test installed. Inspect both terminals first."; exit 1; }
 cd "$(dirname "$0")/.."
 [[ $EUID == 0 ]] || { echo "Run using sudo"; exit 1; }
 exec 9>/run/lock/30na-login-install.lock

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Explicit deployment for an existing SSO lab. No automatic account import or start.
 set -euo pipefail
+[[ ! -e /etc/systemd/system/twosides-lab.service.d/59-demo-test.conf ]] || { echo "Demo test installed. Inspect both terminals first."; exit 1; }
 cd "$(dirname "$0")/.."
 [[ $EUID == 0 ]] || { echo "Run using sudo"; exit 1; }
 app=/opt/twosides-lab
