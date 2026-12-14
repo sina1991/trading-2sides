@@ -134,3 +134,35 @@ class Permissions(unittest.TestCase):
         self.mt.positions_get = lambda: None
         self.assertEqual(read()["error"],"TRADE_STATE_UNKNOWN")
         self.assertFalse(self.mt.sent)
+
+
+class ReviewRecovery(unittest.TestCase):
+    def setUp(self):
+        self.api = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts/check-permissions.py"))
+
+    def test_only_explicit_recovery_can_launch(self):
+        guard = self.api["terminal_guard"]
+        for mode in ("read", "dry", "enable", "positions"):
+            self.assertEqual(guard(0, mode)["error"], "TERMINAL_MISSING")
+        self.assertIsNone(guard(0, "recover"))
+        self.assertEqual(guard(2, "recover")["error"], "DUPLICATE_TERMINAL")
+
+    def test_duplicate_blocks_both(self):
+        with self.assertRaises(SystemExit), patch("builtins.print"):
+            self.api["recover_roles"](("PROP","PERSONAL"), lambda r: 2 if r=="PERSONAL" else 0,
+                                      lambda *args: self.fail("unexpected launch"))
+
+    def test_missing_session_after_init(self):
+        with self.assertRaises(SystemExit), patch("builtins.print"):
+            self.api["recover_roles"](("PROP",), lambda r: 0,
+                                      lambda *args: {"error":"INIT"})
+
+    def test_review_gate(self):
+        with patch("pathlib.Path.read_bytes", return_value=b"test"), patch("http.client.HTTPConnection") as conn:
+            res = conn.return_value.getresponse.return_value
+            res.status = 200
+            res.read.return_value = "<bdi>date · BUY · paired · prop open</bdi>".encode()
+            with self.assertRaises(SystemExit):
+                self.api["require_review"]()
+            res.read.return_value = "<bdi>date · SELL · review · </bdi>".encode()
+            self.api["require_review"]()

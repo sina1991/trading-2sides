@@ -145,10 +145,10 @@ if __name__ == "__main__":
 
 
 POSITIONS = r"""
-def positions(mt, path, pin):
+def positions(mt, path, pin, timeout=8000):
     import time
     try:
-        if not mt.initialize(path, portable=True, timeout=8000):
+        if not mt.initialize(path, portable=True, timeout=timeout):
             return {"error":"INIT"}
         flags = permissions(mt,path,pin)
         if "error" in flags:
@@ -260,6 +260,47 @@ def xfocus(pin, run=subprocess.run):
     return "OPENBOX_FOCUS_FAILED"
 
 
+def require_review():
+    import base64
+    import http.client
+    import re
+    key = Path("/etc/twosides-lab/operator").read_bytes().strip()
+    auth = "Basic " + base64.b64encode(b"operator:" + key).decode("ascii")
+    conn = http.client.HTTPConnection("127.0.0.1", 8792, timeout=5)
+    try:
+        conn.request("GET", "/demo", headers={"Authorization": auth})
+        response = conn.getresponse()
+        page = response.read(262144).decode("utf-8")
+        if response.status != 200 or not re.search(r"<bdi>[^<]+ · (BUY|SELL) · review · ", page):
+            raise SystemExit("Review not verified. No terminal launch. Inspect /demo.")
+    finally:
+        conn.close()
+
+
+def terminal_guard(count, mode):
+    if count == 1 or (count == 0 and mode == "recover"):
+        return None
+    return dict(error="DUPLICATE_TERMINAL" if count > 1 else "TERMINAL_MISSING",
+                terminal_count=count)
+
+
+def recover_roles(roles, count, call):
+    counts = {role: count(role) for role in roles}
+    print("Matching terminals:", counts, flush=True)
+    if any(n > 1 for n in counts.values()):
+        raise SystemExit("Duplicate terminal. No launch.")
+    ok = True
+    for role in roles:
+        result = call(role, "recover")
+        n = count(role)
+        print(role, "terminal_count", n, result, flush=True)
+        if n != 1 or result.get("open_count") != 0 or result.get("pending_count") != 0:
+            ok = False
+    if not ok:
+        raise SystemExit("Both sessions not verified empty. Do not update.")
+    print("Both demo sessions verified empty. Review remains locked.")
+
+
 def check(enable):
     sys.path.insert(0, "/opt/twosides-lab")
     from lab.broker import run_snapshot
@@ -273,16 +314,19 @@ def check(enable):
             return {"error":type(exc).__name__}
 
     def query(role, mode):
-        if terminal_count(1, role.lower()) != 1:
-            return {"error":"EXPECTED_ONE_RUNNING_TERMINAL"}
+        blocked = terminal_guard(terminal_count(1, role.lower()), mode)
+        if blocked:
+            return blocked
         path = os.environ["MT5_1_" + role]
         pin = os.environ["DEMO_" + role + "_SHA"]
         cmd = ["/opt/wine-devel/bin/wine", r"C:\Python311\python.exe", "-c", WORKER]
         if path != "C:\\" + role.capitalize() + "\\terminal64.exe":
             return {"error":"WRONG_PATH"}
-        if mode == "positions":
+        if mode in ("positions", "recover"):
             cmd[-1] = positions_source()
-            return run_snapshot(cmd, [path, pin], timeout=25)
+            recovering = mode == "recover"
+            return run_snapshot(cmd, [path, pin, 40000 if recovering else 8000],
+                                timeout=55 if recovering else 25)
         if mode == "dry":
             cmd[-1] = DRY_SOURCE
             return run_snapshot(cmd, [path, pin, role.lower()], timeout=26)
@@ -298,6 +342,8 @@ def check(enable):
         return run_snapshot(cmd, [path, pin, mode], timeout=26)
 
     roles = ("PROP", "PERSONAL")
+    if sys.argv[2:] == ["--recover-review"]:
+        return recover_roles(roles, lambda role: terminal_count(1, role.lower()), call)
     if sys.argv[2:] == ["--positions"]:
         for role in roles:
             print(role, call(role, "positions"), flush=True)
@@ -334,7 +380,7 @@ def check(enable):
 
 
 def main():
-    if sys.argv[1:] not in ([], ["--enable-demo-algo"], ["--check-buy"], ["--positions"]):
+    if sys.argv[1:] not in ([], ["--enable-demo-algo"], ["--check-buy"], ["--positions"], ["--recover-review"]):
         raise SystemExit("Use no arguments or --enable-demo-algo")
     import fcntl
     lock = open("/run/lock/twosides-permissions.lock", "a")
@@ -347,6 +393,8 @@ def main():
     proc = Path("/proc") / pid
     if not pid.isdecimal() or pid == "0" or b"lab.probe" not in (proc/"cmdline").read_bytes().split(b"\0"):
         raise SystemExit("Expected running lab.probe")
+    if sys.argv[1:] == ["--recover-review"]:
+        require_review()
     names = {"DISPLAY", "XAUTHORITY", "WINEPREFIX", "MT5_1_PROP", "MT5_1_PERSONAL",
              "DEMO_PROP_SHA", "DEMO_PERSONAL_SHA"}
     env = {}

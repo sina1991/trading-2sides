@@ -25,6 +25,9 @@ case ${1:-update} in
     rollback) from=$PWD; to=$tmp/base ;;
     *) exit 2 ;;
 esac
+current=true
+for f in "${files[@]}"; do cmp -s "$to/$f" "$app/$f" || current=false; done
+if [[ $current == true ]]; then echo "Already installed. No restart."; exit 0; fi
 for f in "${files[@]}"; do cmp "$from/$f" "$app/$f"; done
 if [[ $to == "$PWD" ]]; then
     "$app/venv/bin/python" -B -m unittest discover -s tests -p 'test_*.py'
@@ -36,7 +39,10 @@ if len(lines)!=2: sys.exit("Incomplete inspection")
 for role,line in zip(("PROP","PERSONAL"),lines):
     name,raw=line.split(" ",1)
     row=ast.literal_eval(raw)
-    if name!=role or row["open_count"]!=0 or row["pending_count"]!=0 or row["positions"]!=[]:
+    if "error" in row:
+        print(role, row["error"], "terminal_count", row.get("terminal_count","unknown"))
+        sys.exit("Inspection failed. No update.")
+    if name!=role or row.get("open_count")!=0 or row.get("pending_count")!=0 or row.get("positions")!=[]:
         sys.exit("Accounts not confirmed empty")
     print(role,"empty")
 '
