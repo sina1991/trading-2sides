@@ -44,7 +44,7 @@ class ProbeFailure(Exception):
     pass
 
 
-def run_snapshot(command, payload):
+def run_snapshot(command, payload, timeout=50):
     # Wine descendants can retain write handles. Wait only for Python, then
     # read its already flushed output without waiting for descendant EOF.
     import selectors
@@ -58,11 +58,11 @@ def run_snapshot(command, payload):
         for stream, target in ((child.stdout, out), (child.stderr, err), (child.stdin, None)):
             os.set_blocking(stream.fileno(), False)
             sel.register(stream, selectors.EVENT_WRITE if target is None else selectors.EVENT_READ, target)
-        deadline = time.monotonic() + 50
+        deadline = time.monotonic() + timeout
         try:
             while sel.get_map() or child.poll() is None:
                 if time.monotonic() >= deadline:
-                    raise subprocess.TimeoutExpired(command, 50)
+                    raise subprocess.TimeoutExpired(command, timeout)
                 done = child.poll() is not None
                 ready = sel.select(0 if done else 0.1)
                 if done and not ready:

@@ -115,4 +115,8 @@ class Probe(Direct):
 
 
 if __name__ == "__main__":
-    main(Probe, "direct.sqlite")
+    if os.getenv("TWOSIDES_MONITOR") == "1":
+        from .monitor import Monitor
+        main(Monitor, "direct.sqlite")
+    else:
+        main(Probe, "direct.sqlite")

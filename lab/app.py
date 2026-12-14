@@ -39,6 +39,8 @@ def create(lab, token, operator=None):
     app.jinja_env.globals["direct"] = direct
     probe = getattr(lab, "probe", False) is True
     app.jinja_env.globals["probe"] = probe
+    monitor = probe and getattr(lab, "monitor", False) is True
+    app.jinja_env.globals["monitor"] = monitor
     csrf = secrets.token_urlsafe(32)
 
     @app.before_request
@@ -122,6 +124,9 @@ def create(lab, token, operator=None):
             f = request.form
             try:
                 action = f["action"]
+                if monitor and action in ("monitor_on", "monitor_off"):
+                    lab.toggle(i, action == "monitor_on", f["ticket"])
+                    return redirect(request.path, 303)
                 if probe and action not in ("register", "test"):
                     abort(403)
                 if action == "register":
