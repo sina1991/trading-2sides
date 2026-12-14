@@ -4,7 +4,7 @@
 {% if s.status=='day_limit' %}<strong>دو باخت امروز ثبت شده است. ورود بعدی پس از تغییر روز بروکر خودکار فعال می‌شود.</strong>
 {% elif s.status=='armed' %}<strong>در انتظار سیگنال تازهٔ Immediate برای پوزیشن {{s.next_position}} از ۵</strong>
 {% elif s.status=='paired' %}<strong>جفت شمارهٔ {{s.count}} باز است؛ خروج شخصی تابع بسته‌شدن پراپ است.</strong>
-{% elif s.status=='review' %}<strong>ورود متوقف است؛ نتیجهٔ بررسی بروکر را در پایین ببینید.</strong>{% endif %}
+{% elif s.status=='review' %}<strong>بازیابی اتصال و بررسی حساب‌ها خودکار است. ورود متوقف است.  نتیجهٔ بررسی بروکر را در پایین ببینید.</strong>{% endif %}
 <p>حجم پراپ {{s.policy.prop_volume}} · حجم شخصی {{s.policy.personal_volume}} · فاصلهٔ SL {{s.policy.distance}} دلار قیمت · هدف {{s.policy.target_percent}}٪</p>
 {% if s.target %}<p>بالانس شروع {{s.base}} · هدف {{s.target}} · TP موردنیاز بعدی {{s.required_tp}} USD · خالص پروژه با هزینه و سهم پرداختی فرضی {{s.project_net}} USD</p>{% endif %}
 <table><thead><tr><th>جفت</th><th>نتیجه</th><th>روز</th><th>پراپ USD</th><th>شخصی USD</th></tr></thead><tbody>
@@ -13,7 +13,7 @@
 {% endfor %}</tbody></table>
 {% if s.preflights %}{% for role,result in s.preflights.items() %}<p><bdi>{{role}} · {{result.state}} · {{result.stage|default('—')}} · retcode {{result.retcode|default('—')}}</bdi></p>{% endfor %}{% endif %}
 {% if s.inspection %}<p>بررسی {{s.inspection.checked|utc}} · {{'هر دو حساب خالی‌اند' if s.inspection.empty else 'خالی بودن حساب‌ها تأیید نشد'}}</p>
-{% for role,row in s.inspection.accounts.items() %}<p>{{role}} · {{row.state}} · معلق {{row.pending|default('—')}}{% for x in row.positions|default([]) %}<br><bdi>{{x.symbol}} {{x.side}} {{x.volume}} · Entry {{x.price}} · SL {{x.sl}} · TP {{x.tp}} · P/L {{x.pnl}}</bdi>{% endfor %}</p>{% endfor %}{% endif %}
+{% for role,row in s.inspection.accounts.items() %}<p>{{role}} · {{row.state}} {{row.diagnostic|default("")}} · معلق {{row.pending|default('—')}}{% for x in row.positions|default([]) %}<br><bdi>{{x.symbol}} {{x.side}} {{x.volume}} · Entry {{x.price}} · SL {{x.sl}} · TP {{x.tp}} · P/L {{x.pnl}}</bdi>{% endfor %}</p>{% endfor %}{% endif %}
 {% if current and s.status=='review' %}
 <form method=post>{{hidden('chain_inspect')}}<button name=confirm value=demo>بررسی واقعی هر دو حساب</button></form>
 {% if s.inspection and s.inspection.empty and not s.pair and not s.closed %}

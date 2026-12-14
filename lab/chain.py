@@ -4,7 +4,8 @@ import json
 import os
 from pathlib import Path
 from .app import main
-from .broker import Direct, run_snapshot
+from .broker import Direct, run_snapshot, probe_error, ProbeFailure
+from .monitor import later
 from .engine import ROLES, require
 from . import phase_policy
 from .probe import observe, terminal_count
@@ -17,13 +18,15 @@ def transport(i, role, credentials, op, payload):
         require(hashlib.sha256(credentials["login"].encode()).hexdigest()
                 == os.environ["DEMO_" + role.upper() + "_SHA"])
     count = terminal_count(i, role)
-    require(count <= 1)
+    if count > 1:
+        raise ProbeFailure("DUPLICATE_TERMINAL")
     if op == "snapshot":
         c = dict(credentials)
         if count:
             c.pop("password", None)
         return observe(i, role, c, "snapshot", {})
-    require(count == 1)
+    if count != 1:
+        raise ProbeFailure("TERMINAL_MISSING")
     terminal = os.environ[f"MT5_{i}_{role.upper()}"]
     paths = [os.environ.get(f"MT5_{phase}_{r.upper()}", "").casefold()
              for phase in (1, 2, 3) for r in ROLES]
@@ -41,6 +44,10 @@ class Chain(Direct):
 
     def __init__(self, path, key, **kwargs):
         super().__init__(path, key, transport=kwargs.pop("transport", transport), **kwargs)
+        self.review_due = {}
+
+
+
 
     def request(self, i, s, r, op, p):
         result = super().request(i,s,r,op,p)
@@ -56,12 +63,33 @@ class Chain(Direct):
             rows = {}
             for r in ROLES:
                 try:
-                    rows[r] = self.transport(i,r,s["accounts"][r],"inspect",{})
-                except Exception:
-                    rows[r] = dict(state="unknown")
+                    c = s["accounts"][r]
+                    # Reuse the credential-aware snapshot only for a missing slot.
+                    q = self.transport(i, r, c, "snapshot", {})
+                    require(q["connected"] is True and str(q["login"]) == c["login"]
+                            and q["server"] == c["server"] and q["currency"] == "USD")
+                    row = self.transport(i,r,c,"inspect",{})
+                    require(row["state"] == "observed" and type(row["pending"]) is int
+                            and row["pending"] >= 0 and isinstance(row["positions"],list))
+                    rows[r] = row
+                    s["quotes"][r] = dict(connected=True, checked=self.clock(), since=self.clock(),
+                                          balance=q["balance"], equity=q["equity"], currency="USD")
+                except Exception as exc:
+                    code = probe_error(exc)
+                    if code in ("MT5_INIT -10005","WINE_TIMEOUT") and self.transport is transport:
+                        try:
+                            if later(r,i):
+                                code = "LIVEUPDATE_DEFERRED"
+                        except Exception:
+                            pass
+                    rows[r] = dict(state="unknown", diagnostic=code)
+                    s["quotes"][r] = dict(connected=False,checked=self.clock(),diagnostic=code)
             empty = all(x.get("state")=="observed" and x.get("positions")==[] and x.get("pending")==0
                         for x in rows.values())
             previous = s.get("inspection",{}).get("empty") is True
+            if (not s.get("pair") and not s.get("closed") and s.get("stage") in
+                    ("prop check","personal check") and s["count"] == 1):
+                s["count"] = 0
             s["inspection"] = dict(accounts=rows,empty=empty,checked=self.clock())
             if release and previous and empty:
                 if not s.get("pair") and not s.get("closed"):
@@ -71,7 +99,13 @@ class Chain(Direct):
                     # An interrupted chain with attempted orders needs accounting review.
                     # Never silently restart or discard confirmed fills.
                     s["reason"] = "accounts empty; chain accounting requires review"
-            self.save(i,s,"broker inspection "+s["status"])
+            self.review_due[i] = self.clock() + (30 if empty else 60)
+            self.save(i,s,"broker inspection "+s["status"] if release or previous != empty else None)
+
+    def halt(self, i, s, reason):
+        s.pop("inspection",None)
+        self.review_due.pop(i,None)
+        super().halt(i,s,reason)
 
     def market(self, i, s):
         specs = [self.transport(i,r,s["accounts"][r],"spec",dict(symbol="XAUUSD")) for r in ROLES]
@@ -111,6 +145,10 @@ class Chain(Direct):
     def step(self, i, source=None):
         with self.lock[i]:
             s = self.load(i)
+            if s["status"] == "review":
+                if self.clock() >= self.review_due.get(i,0):
+                    self.reconcile(i)
+                return
             if s["status"] == "setup":
                 if s.get("monitoring") and all(r in s["accounts"] for r in ROLES):
                     if any(self.clock()-s["quotes"].get(r, {}).get("checked", 0) >= 15 for r in ROLES):

@@ -185,3 +185,53 @@ class ChainTests(unittest.TestCase):
         self.assertNotIn("name=day",page)
         self.assertNotIn("name=prop_volume",page)
         self.assertNotIn("name=prop_sl",page)
+
+    def test_review_reconnects_after_restart_without_replay(self):
+        self.lab.start_auto(1)
+        self.mt[1,"personal"].problem="check"
+        self.now=600
+        s=self.step(1)
+        s["count"]=1
+        self.lab.save(1,s)
+        lab=Chain(self.path,self.key,transport=self.call,clock=lambda:self.now)
+        self.addCleanup(lab.db.close)
+        self.calls.clear()
+        lab.step(1)
+        s=lab.load(1)
+        self.assertTrue(s["inspection"]["empty"])
+        self.assertEqual((s["status"],s["count"]),("review",0))
+        self.assertTrue(all(q["connected"] for q in s["quotes"].values()))
+        self.assertEqual([x[2] for x in self.calls],["snapshot","inspect"]*2)
+        lab.step(1)
+        self.assertEqual(len(self.calls),4)
+
+    def test_disconnected_inspection_never_releases(self):
+        from lab.broker import ProbeFailure
+        s=self.lab.load(1)
+        s.update(status="review",inspection={"empty":True})
+        self.lab.save(1,s)
+        def fail(i,r,c,op,p):
+            if r=="personal":
+                raise ProbeFailure("MT5_INIT -10005")
+            return self.call(i,r,c,op,p)
+        self.lab.transport=fail
+        self.lab.reconcile(1,release=True)
+        s=self.lab.load(1)
+        self.assertEqual(s["status"],"review")
+        self.assertEqual(s["inspection"]["accounts"]["personal"]["diagnostic"],"MT5_INIT -10005")
+
+    def test_installed_review_form_can_bootstrap_sessions(self):
+        import re
+        s=self.lab.load(1)
+        s.update(status="review",reason="review: personal check",quotes={})
+        self.lab.save(1,s)
+        client=create(self.lab,"fixture").test_client()
+        origin="http://127.0.0.1:8792"
+        args=dict(base_url=origin,auth=("operator","fixture"))
+        page=client.get("/phase/1",**args).text
+        token=re.search(r'name=csrf value="([^"]+)"',page)[1]
+        for role in ("prop","personal"):
+            self.assertEqual(client.post("/phase/1",headers={"Origin":origin},
+                             data=dict(action="test",role=role,csrf=token),**args).status_code,303)
+        self.assertEqual(self.lab.load(1)["status"],"review")
+        self.assertEqual(len(self.lab.load(1)["quotes"]),2)
