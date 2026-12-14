@@ -149,7 +149,7 @@ def positions(mt, path, pin, timeout=8000):
     import time
     try:
         if not mt.initialize(path, portable=True, timeout=timeout):
-            return {"error":"INIT"}
+            return {"error":"INIT", "code":int(mt.last_error()[0])}
         flags = permissions(mt,path,pin)
         if "error" in flags:
             return flags
@@ -284,6 +284,25 @@ def terminal_guard(count, mode):
                 terminal_count=count)
 
 
+def recover_session(role, inspect, count, defer, sleep):
+    # Bridge for the pre-upgrade Manual service, which cannot poll in review.
+    # Only the existing Monitor helper may dismiss a verified LiveUpdate prompt.
+    result = inspect()
+    timeout = result.get("error") == "TimeoutExpired" or (
+        result.get("error") == "INIT" and result.get("code") == -10005)
+    if timeout and count(role) == 1:
+        print(role, "initial timeout", result, flush=True)
+        try:
+            deferred = defer(role.lower())
+        except Exception:
+            deferred = False
+        print(role, "LiveUpdate Later posted", deferred, flush=True)
+        sleep(3)
+        if count(role) == 1:
+            return inspect()
+    return result
+
+
 def recover_roles(roles, count, call):
     counts = {role: count(role) for role in roles}
     print("Matching terminals:", counts, flush=True)
@@ -343,7 +362,15 @@ def check(enable):
 
     roles = ("PROP", "PERSONAL")
     if sys.argv[2:] == ["--recover-review"]:
-        return recover_roles(roles, lambda role: terminal_count(1, role.lower()), call)
+        import time
+        from lab.monitor import later
+        os.environ["MT5_READER_CMD"] = json.dumps(
+            ["/opt/wine-devel/bin/wine", r"C:\Python311\python.exe", "reader.py"])
+        def count(role):
+            return terminal_count(1, role.lower())
+        def recover(role, mode):
+            return recover_session(role, lambda: call(role, mode), count, later, time.sleep)
+        return recover_roles(roles, count, recover)
     if sys.argv[2:] == ["--positions"]:
         for role in roles:
             print(role, call(role, "positions"), flush=True)
@@ -406,6 +433,8 @@ def main():
         raise SystemExit("Expected Wine 11 demo test installation and both account pins")
     env.update(HOME="/var/lib/twosides-demo", PATH="/opt/wine-devel/bin:/usr/bin:/bin",
                WINEDEBUG="-all", LANG="C.UTF-8")
+    if sys.argv[1:] == ["--recover-review"]:
+        env["WINEDLLOVERRIDES"] = "mscoree,mshtml="
     user = pwd.getpwnam("twosides-demo")
     code = Path(__file__).read_text()
     if sys.argv[1:] == ["--check-buy"]:

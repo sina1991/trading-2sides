@@ -166,3 +166,30 @@ class ReviewRecovery(unittest.TestCase):
                 self.api["require_review"]()
             res.read.return_value = "<bdi>date · SELL · review · </bdi>".encode()
             self.api["require_review"]()
+
+    def test_liveupdate_only_on_timeout_and_unique_terminal(self):
+        from unittest.mock import Mock
+        later = Mock(return_value=True)
+        inspect = Mock(side_effect=[{"error":"INIT","code":-10005}, {"open_count":0}])
+        with patch("builtins.print"):
+            result = self.api["recover_session"]("PROP", inspect, lambda _: 1, later, Mock())
+        self.assertEqual(result["open_count"], 0)
+        later.assert_called_once_with("prop")
+        for code, count in ((-6,1), (-10005,0), (-10005,2)):
+            inspect = Mock(return_value={"error":"INIT","code":code})
+            self.api["recover_session"]("PROP", inspect, lambda _: count, later, Mock())
+            inspect.assert_called_once()
+        self.assertEqual(later.call_count,1)
+
+    def test_positions_retains_numeric_init_error_only(self):
+        from unittest.mock import Mock
+        mt = Mock()
+        mt.initialize.return_value = False
+        mt.last_error.return_value = (-10005, "private diagnostic")
+        scope = {"__name__":"test"}
+        with patch.dict(sys.modules, MetaTrader5=mt):
+            exec(self.api["positions_source"](), scope)
+        self.assertEqual(scope["positions"](mt, "path", "pin"),
+                         {"error":"INIT", "code":-10005})
+        mt.shutdown.assert_called_once()
+        mt.order_send.assert_not_called()

@@ -28,6 +28,14 @@ esac
 current=true
 for f in "${files[@]}"; do cmp -s "$to/$f" "$app/$f" || current=false; done
 if [[ $current == true ]]; then echo "Already installed. No restart."; exit 0; fi
+# 748bf61 and 8b91269 installed the same four files. Accept only a complete match.
+if [[ $to == "$PWD" ]] && ! cmp -s "$from/lab/manual.py" "$app/lab/manual.py"; then
+    from=$tmp/previous
+    mkdir -p "$from/lab/templates"
+    for f in "${files[@]}"; do
+        git show "8b91269b62c62162ed4495a30b4362639cf96078:$f" > "$from/$f"
+    done
+fi
 for f in "${files[@]}"; do cmp "$from/$f" "$app/$f"; done
 if [[ $to == "$PWD" ]]; then
     "$app/venv/bin/python" -B -m unittest discover -s tests -p 'test_*.py'

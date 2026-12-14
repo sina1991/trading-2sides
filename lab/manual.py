@@ -220,7 +220,16 @@ class Manual(Monitor):
             if not self.locked(s):
                 return super().step(i)
             t = s["trial"]
-            if self.running or t["state"]=="review":
+            if t["state"] == "review":
+                # Keep the existing read-only monitor alive without entering
+                # enter_trial/follow. Never change the trial or release its lock.
+                try:
+                    for role in ROLES:
+                        self.identity(s, role)
+                except (KeyError, ValueError):
+                    return
+                return super().step(i)
+            if self.running:
                 return
         try:
             if t["state"]=="requested":

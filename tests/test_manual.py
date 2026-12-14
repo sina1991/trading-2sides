@@ -59,6 +59,21 @@ class ManualTests(unittest.TestCase):
     def boot(self):
         self.lab = Manual(self.path,self.key,self.call)
         self.addCleanup(self.lab.db.close)
+        self.addCleanup(self.wait_poll, self.lab)
+        self.lab.transport = self.snapshot
+
+    def snapshot(self, i, role, credentials, op, params):
+        self.assertEqual((i, op, params), (1, "snapshot", {}))
+        a = self.mt[role].a
+        return dict(connected=True, login=str(a.login), server=a.server,
+                    currency=a.currency, balance=a.balance, equity=a.equity)
+
+    def wait_poll(self, lab):
+        for _ in range(300):
+            if not lab.public(1)["polling"]:
+                return
+            time.sleep(.01)
+        self.fail("monitor stalled")
 
     def start(self,side="BUY"):
         self.lab.submit(side,self.lab.tokens[1],2,5,dict(prop=1,personal=3))
@@ -320,3 +335,29 @@ class ManualTests(unittest.TestCase):
         self.assertEqual(self.trial()["legs"]["prop"]["close"]["attempts"], 2)
         self.assertEqual([len(mt.sent) for mt in self.mt.values()], [2, 2])
         self.assertTrue(all(mt.pos is None for mt in self.mt.values()))
+
+    def test_review_uses_monitor_without_trade_or_unlock(self):
+        self.start()
+        self.boot()
+        with patch("lab.monitor.terminal_count", side_effect=lambda i,r: int(r=="personal")), \
+                patch.object(self.lab, "transport", wraps=self.snapshot) as probe:
+            self.lab.step(1)
+            self.wait_poll(self.lab)
+        calls = {c.args[1]: c.args[2] for c in probe.call_args_list}
+        self.assertIn("password", calls["prop"])
+        self.assertNotIn("password", calls["personal"])
+        self.assertFalse(self.ops)
+        self.assertEqual(self.trial()["state"], "review")
+        self.assertEqual(self.lab.load(1)["quotes"]["prop"]["balance"], 6000)
+        with self.assertRaises(ValueError):
+            self.start()
+
+    def test_review_wrong_pin_never_starts_monitor(self):
+        self.start()
+        self.boot()
+        self.lab.pins["personal"] = "wrong"
+        with patch("lab.monitor.Monitor.step") as monitor:
+            self.lab.step(1)
+            monitor.assert_not_called()
+        self.assertEqual(self.trial()["state"], "review")
+        self.assertFalse(self.ops)
