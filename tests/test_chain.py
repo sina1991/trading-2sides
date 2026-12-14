@@ -1,0 +1,132 @@
+import os
+import hashlib
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from cryptography.fernet import Fernet
+from lab.chain import Chain, transport
+from lab.mt5_worker import execute
+from lab.app import create
+from test_manual import Demo
+from test_lab import payload, DAY
+
+
+class ChainTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.now=595
+        clock=patch("time.time",side_effect=lambda:self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.mt={(i,r):Demo(100*i+n,0) for i in (1,2,3) for r,n in (("prop",1),("personal",2))}
+        for (i,r),mt in self.mt.items():
+            mt.a.server="MetaQuotes-Demo"
+            mt.a.balance=6000 if r=="prop" else 2000
+        self.calls=[]
+        def call(i,r,c,op,p):
+            self.calls.append((i,r,op))
+            if op=="snapshot":
+                a=self.mt[i,r].a
+                return dict(login=str(a.login),server=a.server,balance=a.balance,equity=a.equity,
+                            currency="USD",connected=True)
+            return execute(self.mt[i,r],dict(c,role=r,manual_demo=True,chain_demo=True),op,p)
+        self.path=Path(self.tmp.name)/"db"
+        self.key=Fernet.generate_key()
+        self.call=call
+        self.lab=Chain(self.path,self.key,transport=call,clock=lambda:self.now,source=lambda:payload())
+        self.addCleanup(self.lab.db.close)
+        for (i,r),mt in self.mt.items():
+            self.lab.register(i,r,str(mt.a.login),mt.a.server,"fake")
+            self.lab.test(i,r)
+        self.cfg={r:dict(symbol="XAUUSD",volume=.01,deviation=30,**({"sl":120} if r=="prop" else {}))
+                  for r in ("prop","personal")}
+
+    def start(self,i):
+        self.lab.start(i,self.cfg,DAY)
+        self.now=(self.now//60+1)*60
+
+    def step(self,i):
+        self.lab.step(i,lambda:payload(self.now))
+        return self.lab.load(i)
+
+    def test_all_phase_targets_and_opposite_entry(self):
+        for i,target in ((1,6480),(2,6300),(3,6360)):
+            self.start(i)
+            s=self.step(i)
+            self.assertEqual((s["status"],s["target"]),("paired",target))
+            a,b=(self.mt[i,r] for r in ("prop","personal"))
+            self.assertEqual((a.sent[0]["type"],b.sent[0]["type"]),(1,0))
+            self.assertNotIn("sl",b.sent[0])
+            self.assertNotIn("tp",b.sent[0])
+            a.exit(5,target-6000)
+            s=self.step(i)
+            self.assertEqual(s["status"],"passed")
+            self.assertIsNone(b.pos)
+            if i<3:
+                self.assertEqual(self.lab.load(i+1)["status"],"setup")
+
+    def test_five_chain_and_two_losses_daily(self):
+        self.start(1)
+        for n in range(5):
+            s=self.step(1)
+            self.assertEqual(s["status"],"paired")
+            self.assertEqual(s["pair"]["prop"]["intent"]["tp"],480+120*n)
+            self.mt[1,"prop"].exit(4,-120)
+            s=self.step(1)
+            if n==4:
+                self.assertEqual((s["status"],s["count"]),("ended",5))
+            elif n in (1,3):
+                self.assertEqual(s["status"],"day_limit")
+                self.now+=86400
+                from datetime import date,timedelta
+                self.lab.next_day(1,(date.fromisoformat(DAY)+timedelta(days=(n+1)//2)).isoformat())
+            self.now+=60
+
+    def test_partial_never_replays(self):
+        self.start(1)
+        self.mt[1,"prop"].problem="partial"
+        self.assertEqual(self.step(1)["status"],"review")
+        self.step(1)
+        self.assertEqual(len(self.mt[1,"prop"].sent),1)
+        self.assertFalse(self.mt[1,"personal"].sent)
+
+    def test_duplicate_accounts_cannot_run_two_phases(self):
+        self.lab.register(2,"prop","101","MetaQuotes-Demo","fake")
+        self.start(1)
+        with self.assertRaises(ValueError):
+            self.lab.start(2,self.cfg,DAY)
+
+    def test_open_manual_trial_blocks_every_phase(self):
+        s=self.lab.load(1)
+        s["trial"]={"state":"paired"}
+        self.lab.save(1,s)
+        for i in (1,2,3):
+            with self.assertRaises(ValueError):
+                self.lab.start(i,self.cfg,DAY)
+
+    def test_real_broker_mode_rejected_before_send(self):
+        self.mt[1,"prop"].a.trade_mode=2
+        with self.assertRaises(ValueError):
+            self.lab.start(1,self.cfg,DAY)
+        self.assertFalse(any(mt.sent for mt in self.mt.values()))
+
+    def test_runtime_requires_identity_and_unique_slot(self):
+        c=dict(login="101",server="MetaQuotes-Demo",password="fake")
+        pins={"DEMO_PROP_SHA":hashlib.sha256(b"101").hexdigest(),
+              "MT5_1_PROP":r"C:\Prop\terminal64.exe",
+              "MT5_2_PROP":r"C:\Prop\terminal64.exe"}
+        with patch.dict(os.environ,pins),patch("lab.chain.terminal_count",return_value=1):
+            with self.assertRaises(ValueError):
+                transport(1,"prop",c,"ready",{"symbol":"XAUUSD"})
+
+    def test_forms_for_all_three_phases(self):
+        client=create(self.lab,"fixture").test_client()
+        for i in (1,2,3):
+            page=client.get(f"/phase/{i}",base_url="http://127.0.0.1:8792",
+                            auth=("operator","fixture")).text
+            self.assertIn("شروع فاز و ارسال خودکار سفارش",page)
+            self.assertNotIn("name=personal_sl",page)
+            self.assertNotIn("name=personal_tp",page)

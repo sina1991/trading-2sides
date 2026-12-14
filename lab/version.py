@@ -1,2 +1,2 @@
 """MT5 laboratory version, independent of the simulator's VERSION."""
-VERSION = "1.2.0-demo.1"
+VERSION = "1.3.0-demo.1"

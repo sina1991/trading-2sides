@@ -15,6 +15,8 @@ button,a,input,select{padding:9px;border-radius:9px;font:inherit}button,a{backgr
 {% if manual %}<header><strong>MT5 · آزمون دستی دمو</strong><strong>ارسال سفارش دمو از فاز اول فعال است</strong></header>
 {% elif probe %}<header><strong dir=ltr>TWO SIDES / MT5</strong><strong>فقط ثبت حساب و تست اتصال · ارسال سفارش غیرفعال است</strong></header>
 <p>اتصال موفق فقط هویت حساب و دریافت موجودی را تأیید می‌کند. مجوز معامله بررسی نمی‌شود. هر فاز به دو ترمینال مستقل تنظیم‌شده روی VPS نیاز دارد.</p>
+{% elif chain %}<header><strong>MT5 · زنجیرهٔ سه فاز دمو</strong><strong>شروع هر فاز با اقدام صریح شما</strong></header>
+<p>هدف فازها ۸٪، ۵٪ و ۶٪ · حداکثر پنج جفت · دو باخت روزانه · ورود معکوس پراپ و خروج تابع پراپ. فقط حساب‌های MetaQuotes-Demo مجازند.</p>
 {% elif direct %}<header><strong dir=ltr>TWO SIDES / MT5</strong><strong style="color:#ffb59a">اجرای مستقیم سفارش نزد بروکر</strong></header>
 <p>شروع فاز به سیستم اجازه می‌دهد با هر سیگنال معتبر تا سقف پنج جفت معامله کند. حساب شخصی بدون SL و TP باز می‌شود. در قطعی یا توقف برنامه ممکن است پوزیشن شخصی باز بماند. وضعیت هر دو ترمینال را کنترل کنید.</p>
 {% else %}<header><strong dir=ltr>TWO SIDES / PAPER LAB</strong><small>MT5 فقط خواندنی · بدون ارسال سفارش</small></header>{% endif %}
@@ -49,7 +51,7 @@ button,a,input,select{padding:9px;border-radius:9px;font:inherit}button,a{backgr
 <div class=grid>
 {% for role,name in [('prop','پراپ'),('personal','شخصی')] %}
 {% set a=s.accounts.get(role) %}{% set q=none if s.testing==role else s.quotes.get(role) %}
-<article{% if s.monitoring %} data-monitor="{{role}}" data-samples="{{ q.samples if q and q.connected else 0 }}" data-checked="{{q.checked|int if q else 0}}"{% endif %}>{% if direct and role=="personal" %}<small>ورود معکوس و خروج تابع پراپ · بدون حد مستقل</small>{% endif %}<header><h3>{{name}}</h3><b>{{'در حال بررسی' if s.testing==role else 'متصل' if q and q.connected else 'قطع یا منقضی' if q else 'تست نشده' if a else 'ثبت نشده'}}</b></header>
+<article{% if monitor and s.monitoring %} data-monitor="{{role}}" data-samples="{{ q.samples if q and q.connected else 0 }}" data-checked="{{q.checked|int if q else 0}}"{% endif %}>{% if direct and role=="personal" %}<small>ورود معکوس و خروج تابع پراپ · بدون حد مستقل</small>{% endif %}<header><h3>{{name}}</h3><b>{{'در حال بررسی' if s.testing==role else 'متصل' if q and q.connected else 'قطع یا منقضی' if q else 'تست نشده' if a else 'ثبت نشده'}}</b></header>
 {% if a %}<bdi dir=ltr>{{a.number}} · {{a.server}}</bdi>{% endif %}
 {% if q %}<p>بررسی · {{q.checked|utc}}</p>{% endif %}
 {% if probe and q and q.diagnostic %}<p>کد خطای اتصال <bdi dir=ltr>{{q.diagnostic}}</bdi></p>{% endif %}
@@ -59,7 +61,7 @@ button,a,input,select{padding:9px;border-radius:9px;font:inherit}button,a{backgr
 {% if s.monitoring %}
 {% if role in s.monitor_holds|default({}) %}<p>تلاش خودکار متوقف شد · {{s.monitor_holds[role]}} · پس از بررسی، پایش را متوقف و دوباره فعال کنید.</p>
 {% elif role in s.polling %}<small>در حال دریافت اطلاعات بروکر</small>{% endif %}
-{% if q and q.connected %}<p>خواندن موفق پیاپی {{q.samples}}</p>{% endif %}
+{% if monitor and q and q.connected %}<p>خواندن موفق پیاپی {{q.samples}}</p>{% endif %}
 {% endif %}
 {% if current and not trial_form and not s.testing and not s.monitoring and not s.polling %}
 {% if s.status=='setup' %}<details {{'open' if not a}}><summary>{{'جایگزینی حساب' if a else 'ثبت حساب'}}</summary>
@@ -69,7 +71,7 @@ button,a,input,select{padding:9px;border-radius:9px;font:inherit}button,a{backgr
 {% endif %}</article>{% endfor %}</div>
 {% if current %}
 {% if s.status=='setup' and not probe %}
-<h3>تنظیمات اجرای فاز</h3><p>هر دو اتصال را قبل از شروع تست کنید. مبالغ برحسب ارز همان حساب است. TP پراپ تا هدف فاز محاسبه می‌شود.</p>
+<h3>تنظیمات اجرای فاز</h3><p>هدف سود {{[8,5,6][i-1]}}٪ از موجودی شروع همین فاز محاسبه می‌شود. سود هدف پس از هر باخت به‌روز می‌شود. روز بروکر را مطابق تاریخ ترمینال وارد کنید.</p><p>هر دو اتصال را قبل از شروع تست کنید. مبالغ برحسب ارز همان حساب است. TP پراپ تا هدف فاز محاسبه می‌شود.</p>
 <form method=post>{{hidden('start')}}
 {% for role,name in [('prop','پراپ'),('personal','شخصی')] %}
 <fieldset><legend>{{name}}</legend>

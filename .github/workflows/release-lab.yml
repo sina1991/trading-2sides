@@ -34,7 +34,7 @@ jobs:
               ['v1.1.0-demo.1', 'b701eb1ea0f8300075df70b231eafbe8b4d7c7ad',
                'MT5 demo checkpoint', fs.readFileSync('docs/RELEASE-LAB-CHECKPOINT.md','utf8')],
               [fs.readFileSync('LAB_VERSION','utf8').trim(), context.sha,
-               'MT5 three-phase accounts preview', fs.readFileSync('docs/RELEASE-LAB-NEXT.md','utf8')]
+               'MT5 independent demo phase chains', fs.readFileSync('docs/RELEASE-LAB-NEXT.md','utf8')]
             ];
             for (const [tag, sha, name, body] of releases) {
               try {

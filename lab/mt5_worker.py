@@ -330,7 +330,12 @@ def execute(mt, c, op, p):
     else:
         a = account(mt, c, probe=op == "probe")
     if c.get("manual_demo"):
-        check(p["symbol"] == "XAUUSD" and p["volume"] == 0.01 and p["role"] == c["role"])
+        if c.get("chain_demo"):
+            check(p["symbol"] == "XAUUSD")
+            if op != "ready":
+                check(p["role"] == c["role"] and math.isfinite(p["volume"]) and p["volume"] > 0)
+        else:
+            check(p["symbol"] == "XAUUSD" and p["volume"] == 0.01 and p["role"] == c["role"])
     if op == "ready":
         empty(mt)
         check(p["symbol"] and mt.symbol_select(p["symbol"], True))
