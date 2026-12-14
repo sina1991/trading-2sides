@@ -40,7 +40,7 @@ for f in "${files[@]}"; do cmp "$from/$f" "$app/$f"; done
 if [[ $to == "$PWD" ]]; then
     "$app/venv/bin/python" -B -m unittest discover -s tests -p 'test_*.py'
 fi
-python3 -I scripts/check-permissions.py --positions | python3 -I -c '
+"$app/venv/bin/python" -I -B scripts/check-permissions.py --positions | python3 -I -c '
 import ast,sys
 lines=sys.stdin.readlines()
 if len(lines)!=2: sys.exit("Incomplete inspection")

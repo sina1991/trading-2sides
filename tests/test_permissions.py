@@ -203,15 +203,33 @@ class ReviewRecovery(unittest.TestCase):
         ready=dict(terminal_trade_allowed=True,python_api_disabled=False,
                    account_trade_allowed=True,account_expert_allowed=True)
         off=dict(ready,terminal_trade_allowed=False)
-        with patch.dict(os.environ,env), patch('lab.demo_permissions.terminal_count',return_value=1), \
-             patch('lab.demo_permissions.run_snapshot',side_effect=[off,ready]) as read, \
+        with patch.dict(os.environ,env), patch('lab.probe.terminal_count',return_value=1), \
+             patch('lab.broker.run_snapshot',side_effect=[off,ready]) as read, \
              patch('lab.demo_permissions.xfocus',return_value=None) as focus, \
              patch('lab.demo_permissions.Path.is_file',return_value=True):
             self.assertEqual(prepare_terminal(1,'prop',dict(login='11',server='MetaQuotes-Demo')),dict(state='ready'))
             self.assertEqual([x.args[1][-1] for x in read.call_args_list],['preflight','enable'])
             focus.assert_called_once_with(env['DEMO_PROP_SHA'],terminal=env['MT5_1_PROP'])
-        with patch.dict(os.environ,env), patch('lab.demo_permissions.terminal_count',return_value=1), \
-             patch('lab.demo_permissions.run_snapshot',return_value=dict(error='EXPECTED_FLAT_ACCOUNTS')), \
+        with patch.dict(os.environ,env), patch('lab.probe.terminal_count',return_value=1), \
+             patch('lab.broker.run_snapshot',return_value=dict(error='EXPECTED_FLAT_ACCOUNTS')), \
              patch('lab.demo_permissions.xfocus') as focus:
             self.assertEqual(prepare_terminal(1,'prop',dict(login='11',server='MetaQuotes-Demo'))['error'],'EXPECTED_FLAT_ACCOUNTS')
             focus.assert_not_called()
+
+    def test_isolated_host_without_site_packages(self):
+        import subprocess
+        root = Path(__file__).resolve().parents[1]
+        subprocess.run([sys.executable, "-I", "-S", "-B", "-c", """
+import inspect, runpy, sys
+api = runpy.run_path('scripts/check-permissions.py')
+compile(api['positions_source'](), 'positions', 'exec')
+compile(inspect.getsource(api['xfocus']), 'focus', 'exec')
+assert 'flask' not in sys.modules and 'cryptography' not in sys.modules
+"""], cwd=root, check=True)
+
+    def test_upgrade_uses_lab_interpreter(self):
+        scripts = Path(__file__).resolve().parents[1]/"scripts"
+        for name in ("update-demo-quotes", "update-demo-review", "update-lab-phases"):
+            code = (scripts/(name+".sh")).read_text()
+            self.assertIn('"$app/venv/bin/python" -I -B scripts/check-permissions.py',code)
+            self.assertNotIn("python3 -I scripts/check-permissions.py",code)

@@ -6,10 +6,6 @@ from pathlib import Path
 import subprocess
 import threading
 
-from .broker import run_snapshot
-from .engine import require
-from .probe import terminal_count
-
 # Desktop focus is shared by the six terminals.
 _desktop_lock = threading.Lock()
 
@@ -195,6 +191,11 @@ def xfocus(pin, run=subprocess.run, terminal=None):
 
 def prepare_terminal(i, role, credentials):
     """Enable Algo Trading only for the selected, flat, registered demo session."""
+    # Host-side checks import WORKER and xfocus without lab dependencies.
+    from .broker import run_snapshot
+    from .engine import require
+    from .probe import terminal_count
+
     require(i in (1, 2, 3) and role in ("prop", "personal"))
     require(credentials["server"] == "MetaQuotes-Demo")
     terminal = os.environ[f"MT5_{i}_{role.upper()}"]

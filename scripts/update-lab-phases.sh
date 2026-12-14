@@ -64,7 +64,7 @@ try:
 finally:
     c.close()
 PY
-python3 -I scripts/check-permissions.py --positions | python3 -I -c '
+"$app/venv/bin/python" -I -B scripts/check-permissions.py --positions | python3 -I -c '
 import ast,sys
 rows=sys.stdin.readlines()
 if len(rows)!=2: sys.exit("Incomplete inspection")

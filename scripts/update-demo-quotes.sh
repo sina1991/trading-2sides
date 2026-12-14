@@ -16,7 +16,7 @@ case $(sha256sum "$dst" | cut -d' ' -f1) in
     *) cmp -s lab/mt5_worker.py "$dst" || { echo "Unknown installed worker. Stopped."; exit 1; };;
 esac
 "$app/venv/bin/python" -B -m unittest discover -s tests -p 'test_*.py'
-python3 -I scripts/check-permissions.py --check-buy
+"$app/venv/bin/python" -I -B scripts/check-permissions.py --check-buy
 if cmp -s lab/mt5_worker.py "$dst"; then echo "Worker already current"; exit 0; fi
 backup=$(mktemp -d /root/twosides-quote.XXXXXXXX)
 cp -a "$dst" "$backup/"
