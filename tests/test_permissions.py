@@ -67,3 +67,28 @@ class Permissions(unittest.TestCase):
             return lambda: self.fail("unexpected toggle")
         self.scope["focus"] = switch
         self.assertEqual(self.read("enable")["error"],"DEMO_IDENTITY_MISMATCH")
+
+    def test_openbox_focus(self):
+        src = runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts/check-permissions.py"))
+        from types import SimpleNamespace
+        calls = []
+        windows = {"101":"22 - MetaQuotes-Demo: Demo", "102":"11 - MetaQuotes-Demo: Demo"}
+        def run(cmd, **kwargs):
+            calls.append(cmd[1:])
+            result = {"search":"101\n102", "getwindowname":windows.get(cmd[-1],""),
+                      "getactivewindow":"102"}.get(cmd[1],"")
+            return SimpleNamespace(stdout=result.encode(), returncode=0)
+        pin = hashlib.sha256(b"11").hexdigest()
+        self.assertIsNone(src["xfocus"](pin, run))
+        self.assertIn(["windowactivate","102"],calls)
+        self.assertNotIn(["windowactivate","101"],calls)
+        windows["101"] = windows["102"]
+        calls.clear()
+        self.assertEqual(src["xfocus"](pin, run), "X11_WINDOW_NOT_UNIQUE_OR_MISSING")
+        self.assertFalse(any(c[0].startswith("window") for c in calls))
+
+    def test_held_keys(self):
+        self.mt.t.trade_allowed = False
+        self.scope["focus"] = lambda *args: lambda: "MODIFIER_OR_E_HELD"
+        self.assertEqual(self.read("enable")["error"],"MODIFIER_OR_E_HELD")
+        self.assertFalse(self.mt.sent)

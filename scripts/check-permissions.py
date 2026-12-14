@@ -83,14 +83,20 @@ def focus(path, login):
     hwnd = found[0]
     if u.IsIconic(hwnd):
         u.ShowWindow(hwnd, 9)
-    u.SetForegroundWindow(hwnd)
-    time.sleep(.35)
+    if u.GetForegroundWindow() != hwnd:
+        u.SetForegroundWindow(hwnd)
+    for _ in range(20):
+        if u.GetForegroundWindow() == hwnd:
+            break
+        time.sleep(.1)
 
     def toggle():
-        if u.GetForegroundWindow() != hwnd or not matches(hwnd):
-            return False
+        if not matches(hwnd):
+            return "WINDOW_CHANGED"
+        if u.GetForegroundWindow() != hwnd:
+            return "WINE_FOREGROUND_MISMATCH"
         if any(u.GetAsyncKeyState(v) & 0x8000 for v in (16,17,18,69,91,92)):
-            return False
+            return "MODIFIER_OR_E_HELD"
         u.keybd_event(17, 29, 0, 0)
         try:
             u.keybd_event(69, 18, 0, 0)
@@ -123,8 +129,9 @@ def configure(mt, path, pin, mode):
     result = read()
     if "error" in result or result["terminal_trade_allowed"]:
         return result
-    if not toggle():
-        return {"error":"FOCUS_NOT_CONFIRMED"}
+    outcome = toggle()
+    if outcome is not True:
+        return {"error":outcome or "FOCUS_NOT_CONFIRMED"}
     for _ in range(25):
         time.sleep(.2)
         result = read()
@@ -135,6 +142,36 @@ def configure(mt, path, pin, mode):
 if __name__ == "__main__":
     print(json.dumps(inspect(mt, *json.loads(sys.stdin.buffer.readline(2048)))), flush=True)
 '''
+
+
+def xfocus(pin, run=subprocess.run):
+    """Ask Openbox to activate a single pinned MT5 window. Never send keys via X."""
+    import hashlib
+    import re
+    import time
+
+    def x(*args):
+        p = run(["/usr/bin/xdotool", *args], stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, timeout=4, check=False)
+        return p.stdout.decode("utf8", "replace").strip() if p.returncode == 0 else ""
+
+    def pinned(window):
+        title = x("getwindowname", window)
+        match = re.match(r"^([0-9]+) - MetaQuotes-Demo(?:[: ]|$)", title)
+        return match and hashlib.sha256(match[1].encode()).hexdigest() == pin
+
+    ids = x("search", "--onlyvisible", "--class", r"^terminal64\.exe$").splitlines()
+    matches = [w for w in ids if w.isdecimal() and pinned(w)]
+    if len(matches) != 1:
+        return "X11_WINDOW_NOT_UNIQUE_OR_MISSING"
+    target = matches[0]
+    x("windowraise", target)
+    x("windowactivate", target)
+    for _ in range(20):
+        if x("getactivewindow") == target and pinned(target):
+            return None
+        time.sleep(.1)
+    return "OPENBOX_FOCUS_FAILED"
 
 
 def check(enable):
@@ -157,7 +194,16 @@ def check(enable):
         cmd = ["/opt/wine-devel/bin/wine", r"C:\Python311\python.exe", "-c", WORKER]
         if path != "C:\\" + role.capitalize() + "\\terminal64.exe":
             return {"error":"WRONG_PATH"}
-        return run_snapshot(cmd, [path, pin, mode], timeout=22)
+        if mode == "enable":
+            now = run_snapshot(cmd, [path, pin, "preflight"], timeout=22)
+            if "error" in now or now["terminal_trade_allowed"]:
+                return now
+            if not Path("/usr/bin/xdotool").is_file():
+                return {"error":"INSTALL_XDOTOOL"}
+            error = xfocus(pin)
+            if error:
+                return {"error":error}
+        return run_snapshot(cmd, [path, pin, mode], timeout=26)
 
     roles = ("PROP", "PERSONAL")
     if enable:
