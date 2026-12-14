@@ -1,5 +1,5 @@
 <!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-{% if not current %}<meta http-equiv="refresh" content="15">{% endif %}
+{% if probe and current and phases[current].testing %}<meta http-equiv="refresh" content="3">{% elif not current %}<meta http-equiv="refresh" content="15">{% endif %}
 <title>Two Sides | مدیریت فازها</title>
 <style>
 *{box-sizing:border-box}body{max-width:1060px;margin:3vw auto;padding:14px;background:#0b1524;color:#edf4ff;font:15px/1.9 Tahoma,sans-serif}
@@ -21,24 +21,25 @@ section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf
 <nav><a class="{{'active' if not current}}" href="{{url_for('overview')}}">Overview</a>{% for n in [1,2,3] %}<a class="{{'active' if current==n}}" href="{{url_for('phase',i=n)}}">فاز {{n}}</a>{% endfor %}</nav>
 {% for i,s in phases.items() %}
 <section><header><h2>فاز {{i}} · {{labels.get(s.status,s.status)}}</h2><b>هدف {{[8,5,6][i-1]}}٪ · جفت {{s.count}} از ۵</b></header>
+{% if s.testing %}<p>تست اتصال در حال اجراست. نتیجه خودکار نمایش داده می‌شود.</p>{% endif %}
 {% if direct and s.status=='review' %}<p style="color:#ffb59a">سفارش جدید مسدود شد. ممکن است پوزیشن باز وجود داشته باشد. هر دو حساب و تاریخچه را در MT5 بررسی کنید.</p>{% endif %}
 {% if s.exit_only and s.status=='paired' %}<p>ورود جدید مسدود است. فقط وضعیت خروج جفت پیگیری می‌شود. هر دو ترمینال را بررسی کنید.</p>{% endif %}
 {% if s.reason %}<strong>{{s.reason}}</strong>{% endif %}
 {% if s.target %}<p>هدف پراپ {{s.target}} · تغییر پراپ {{s.pnl}} · شخصی {{s.personal_pnl}} · روز {{s.day}} · باخت امروز {{s.losses}}</p>{% endif %}
 <div class=grid>
 {% for role,name in [('prop','پراپ'),('personal','شخصی')] %}
-{% set a=s.accounts.get(role) %}{% set q=s.quotes.get(role) %}
-<article>{% if direct and role=="personal" %}<small>ورود معکوس و خروج تابع پراپ · بدون حد مستقل</small>{% endif %}<header><h3>{{name}}</h3><b>{{'متصل' if q and q.connected else 'قطع یا منقضی' if q else 'تست نشده' if a else 'ثبت نشده'}}</b></header>
+{% set a=s.accounts.get(role) %}{% set q=none if s.testing==role else s.quotes.get(role) %}
+<article>{% if direct and role=="personal" %}<small>ورود معکوس و خروج تابع پراپ · بدون حد مستقل</small>{% endif %}<header><h3>{{name}}</h3><b>{{'در حال بررسی' if s.testing==role else 'متصل' if q and q.connected else 'قطع یا منقضی' if q else 'تست نشده' if a else 'ثبت نشده'}}</b></header>
 {% if a %}<bdi dir=ltr>{{a.number}} · {{a.server}}</bdi>{% endif %}
 {% if q %}<p>بررسی · {{q.checked|utc}}</p>{% endif %}
 {% if probe and q and q.diagnostic %}<p>کد خطای اتصال <bdi dir=ltr>{{q.diagnostic}}</bdi></p>{% endif %}
 {% if probe and not (q and q.connected) %}<p>موجودی (Balance) — · اکوییتی (Equity) —</p>{% endif %}
 {% if q and q.connected %}<p>{% if not direct %}{{q.kind}} ·{% endif %} اتصال از {{q.since|utc}}</p>موجودی (Balance) <b dir=ltr>{{ "%.2f"|format(q.balance) }} {{q.currency}}</b> · اکوییتی (Equity) <b dir=ltr>{{ "%.2f"|format(q.equity) }} {{q.currency}}</b>{% endif %}
 {% if direct and role in s.pair %}{% set order=s.pair[role] %}<p dir=ltr>{{order.intent.symbol}} · {{order.intent.side}} · {{order.intent.volume}} · {{order.result|default("pending")}}</p>{% if order.open %}<small>سفارش {{order.open.order_id}} · کد {{order.open.code}} · حجم گزارش‌شده {{order.open.volume}}</small>{% endif %}{% if order.receipt %}<p dir=ltr>Position {{order.receipt.position}}{% if role=="prop" %} · SL {{order.receipt.stop_price}} · TP {{order.receipt.target_price}}{% endif %}</p>{% endif %}{% endif %}
-{% if current %}
+{% if current and not s.testing %}
 {% if s.status=='setup' %}<details {{'open' if not a}}><summary>{{'جایگزینی حساب' if a else 'ثبت حساب'}}</summary>
 <form method=post autocomplete=off>{{hidden('register',role)}}<label>شماره حساب<input name=login inputmode=numeric required></label><label>سرور بروکر<input name=server required></label><label>{{"رمز معاملاتی MT5" if direct else "رمز Investor"}}<input type=password name=password autocomplete=new-password required></label><button>ثبت حساب</button></form></details>{% endif %}
-{% if a and (not direct or s.status=='setup') %}<form method=post>{{hidden('test',role)}}<button>تست اتصال {{name}}</button></form>{% endif %}
+{% if a and (not direct or s.status=='setup') %}<form method=post>{{hidden('test',role)}}{% if probe %}<input type=hidden name=ticket value="{{s.ticket}}">{% endif %}<button>تست اتصال {{name}}</button></form>{% endif %}
 {% if not direct and role in s.pair %}{% set x=s.pair[role] %}<p>{{x.intent.side}} · {{x.intent.volume}} لات · {{x.result}}</p>SL {{x.intent.sl}} · TP {{x.intent.tp}}{% endif %}
 {% endif %}</article>{% endfor %}</div>
 {% if current %}

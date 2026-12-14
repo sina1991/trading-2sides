@@ -127,7 +127,10 @@ def create(lab, token, operator=None):
                 if action == "register":
                     lab.register(i, f["role"], f["login"], f["server"], f["password"])
                 elif action == "test":
-                    lab.test(i, f["role"])
+                    if probe:
+                        lab.queue(i, f["role"], f["ticket"])
+                    else:
+                        lab.test(i, f["role"])
                 elif action == "start":
                     if direct and f.get("execute") != "broker":
                         abort(400)

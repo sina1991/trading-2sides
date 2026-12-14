@@ -1,5 +1,11 @@
 """Connection-only commissioning of Direct. The worker only receives 'probe'."""
+import os
+import secrets
+import threading
+from pathlib import Path
+
 from .app import main
+from .engine import require, ROLES
 from .broker import Direct, call, ProbeFailure
 
 
@@ -17,11 +23,76 @@ def observe(i, role, credentials, op, params):
     return result
 
 
+def terminal_count(i, role):
+    path = os.getenv(f"MT5_{i}_{role.upper()}", "").lower().encode()
+    if not path:
+        return 0
+    count = 0
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if proc.stat().st_uid != os.getuid():
+                continue
+            command = (proc / "cmdline").read_bytes().split(b"\0", 1)[0]
+            count += int(command.strip(b'"').lower() == path)
+        except OSError:
+            continue
+    return count
+
+
 class Probe(Direct):
     probe = True
 
     def __init__(self, path, key):
         super().__init__(path, key, transport=observe)
+
+        self.busy = {}
+        self.tokens = {i: secrets.token_hex(16) for i in self.lock}
+        self.blocked = set()
+
+    def public(self, i):
+        with self.lock[i]:
+            data = super().public(i)
+            data.update(testing=self.busy.get(i), ticket=self.tokens[i])
+            return data
+
+    def register(self, i, *args, **kwargs):
+        with self.lock[i]:
+            require(i not in self.busy)
+            super().register(i, *args, **kwargs)
+            self.tokens[i] = secrets.token_hex(16)
+
+    def queue(self, i, role, ticket):
+        with self.lock[i]:
+            state = self.load(i)
+            require(role in ROLES and role in state["accounts"] and state["status"] == "setup")
+            if i in self.busy or ticket != self.tokens[i]:
+                return
+            self.tokens[i] = secrets.token_hex(16)
+            count = terminal_count(i, role)
+            if count > 1 or (count and (i, role) in self.blocked):
+                state["quotes"][role] = dict(connected=False, checked=self.clock(),
+                                              diagnostic="TERMINAL_STILL_RUNNING")
+                self.save(i, state, role + " retry blocked")
+                return
+            self.busy[i] = role
+            try:
+                threading.Thread(target=self._finish, args=(i, role, state), daemon=True).start()
+            except Exception:
+                self.busy.pop(i, None)
+                raise
+
+    def _finish(self, i, role, state):
+        try:
+            ok = self.check(i, state, role)
+            with self.lock[i]:
+                if ok:
+                    self.blocked.discard((i, role))
+                else:
+                    self.blocked.add((i, role))
+                self.save(i, state, role + (" connected" if ok else " disconnected"))
+        finally:
+            with self.lock[i]:
+                self.busy.pop(i, None)
 
     def start(self, *args, **kwargs):
         raise ValueError("connection test only")

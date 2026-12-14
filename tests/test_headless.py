@@ -143,3 +143,33 @@ def account_info():
             run_snapshot([sys.executable, "-c", "import sys; sys.exit('Fatal Python error: init_sys_streams: hidden')"], [])
         self.assertEqual(run_snapshot([sys.executable, "-c",
             "import sys;sys.stderr.write('x'*80000);print(sys.stdin.readline())"], ["test"]), ["test"])
+
+    def test_async_duplicate(self):
+        import threading, time
+        runtime = probe.Probe(self.root / "db", Fernet.generate_key())
+        self.addCleanup(runtime.db.close)
+        runtime.register(1, "prop", "11", "Broker", "fixture")
+        ticket = runtime.public(1)["ticket"]
+        entered, release = threading.Event(), threading.Event()
+
+        def hang(*args):
+            entered.set()
+            release.wait(2)
+            return {"failure":"TERMINAL_OFFLINE"}
+
+        with patch.object(probe, "call", side_effect=hang) as m:
+            runtime.queue(1, "prop", ticket)
+            self.assertTrue(entered.wait(1))
+            self.assertEqual(runtime.public(1)["testing"], "prop")
+            runtime.queue(1, "prop", ticket)
+            release.set()
+            for _ in range(100):
+                if not runtime.public(1)["testing"]:
+                    break
+                time.sleep(.01)
+            self.assertFalse(runtime.public(1)["testing"])
+            runtime.queue(1, "prop", ticket)
+            with patch.object(probe, "terminal_count", return_value=1):
+                runtime.queue(1, "prop", runtime.public(1)["ticket"])
+            self.assertEqual(m.call_count, 1)
+            self.assertEqual(runtime.public(1)["quotes"]["prop"]["diagnostic"], "TERMINAL_STILL_RUNNING")
