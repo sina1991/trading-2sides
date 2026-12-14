@@ -33,7 +33,7 @@ class Manual(Monitor):
         self.pins = {r:os.environ["DEMO_" + r.upper() + "_SHA"] for r in ROLES}
         s = self.load(1)
         if s.get("trial", {}).get("state") in ("requested", "sending", "closing"):
-            s["trial"]["state"] = "review"
+            s["trial"].update(state="review", review_reason="interrupted")
             self.save(1, s, "manual interrupted: inspect both terminals")
 
     @staticmethod
@@ -72,6 +72,36 @@ class Manual(Monitor):
                               sl=sl, tp=tp, deviation=deviations, deadline=self.clock()+60,
                               legs={}, created=self.clock())
             self.save(1,s,"manual requested " + side)
+
+    def reconcile(self, pair_id, *, release=False):
+        with self.lock[1]:
+            s = self.load(1)
+            t = s["trial"]
+            require(self.enabled(1, s) and not self.running and t["id"] == pair_id
+                    and t["state"] == "review"
+                    and s["accounts"]["prop"]["login"] != s["accounts"]["personal"]["login"])
+            if release:
+                require(t.get("inspection", {}).get("empty") is True)
+            rows = {}
+            for role in ROLES:
+                try:
+                    row = self.send_demo(role, self.identity(s, role), "inspect", {})
+                    require(row["state"] == "observed" and isinstance(row["positions"], list)
+                            and type(row["pending"]) is int and row["pending"] >= 0)
+                    rows[role] = row
+                except Exception:
+                    rows[role] = {"state": "unknown"}
+                rows[role]["checked"] = self.clock()
+            empty = all(row.get("positions") == [] and row.get("pending") == 0
+                        for row in rows.values())
+            t["inspection"] = dict(accounts=rows, empty=empty)
+            if release and empty:
+                t["state"] = "reconciled"
+                s["quotes"] = {}
+                self.tokens[1] = secrets.token_hex(16)
+                self.generation += 1
+                self.due.clear()
+            self.save(1, s, "manual inspection " + t["state"])
 
     def close_pair(self, pair_id):
         with self.lock[1]:
@@ -146,6 +176,9 @@ class Manual(Monitor):
             leg["receipt"] = dict(p, **receipt)
             self.persist(s,r+" demo fill confirmed")
         a,b = [t["legs"][r]["open"] for r in ROLES]
+        t["request_to_prop_ms"] = a["sent_ms"] - round(t["created"] * 1000)
+        if a.get("entry_ms") and b.get("entry_ms"):
+            t["entry_gap_ms"] = b["entry_ms"] - a["entry_ms"]
         t.update(state="paired",price_gap=round(b["price"]-a["price"],8),
                  delay_ms=b["sent_ms"]-a["sent_ms"])
         self.persist(s,"demo pair open")
@@ -205,4 +238,5 @@ class Manual(Monitor):
                 return
             attempted = any("open" in leg for leg in t["legs"].values())
             t["state"] = "review" if attempted else "blocked"
+            t["review_reason"] = type(exc).__name__
             self.persist(s,"demo "+t["state"]+" "+t.get("stage","preflight"))

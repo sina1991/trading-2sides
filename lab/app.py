@@ -133,12 +133,14 @@ def create(lab, token, operator=None):
             f = request.form
             try:
                 action = f["action"]
-                if manual and action in ("demo_open", "demo_close"):
+                if manual and action in ("demo_open", "demo_close", "demo_inspect", "demo_release"):
                     if i != 1 or f.get("confirm") != "demo":
                         abort(400)
                     if action == "demo_open":
                         lab.submit(f["side"], f["ticket"], float(f["sl"]), float(f["tp"]),
                                    {r: int(f["dev_" + r]) for r in ROLES})
+                    elif action in ("demo_inspect", "demo_release"):
+                        lab.reconcile(f["id"], release=action == "demo_release")
                     else:
                         lab.close_pair(f["id"])
                     return redirect(request.path, 303)

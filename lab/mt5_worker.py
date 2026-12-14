@@ -219,7 +219,106 @@ def status(mt, p):
     )
 
 
+def inspect_demo(mt, c):
+    positions, orders = mt.positions_get(), mt.orders_get()
+    check(positions is not None and orders is not None)
+    account(mt, c, probe=True)
+    return dict(state="observed", pending=len(orders), positions=[
+        dict(symbol=x.symbol, side="BUY" if x.type == mt.POSITION_TYPE_BUY else "SELL",
+             volume=x.volume, price=x.price_open, sl=x.sl, tp=x.tp, pnl=x.profit)
+        for x in positions])
+
+
+def confirm_demo(mt, c, p, req, record, closing):
+    start = time.monotonic()
+    order = record["order_id"]
+    reason = "response"
+    try:
+        check(order > 0 and record["deal"] > 0 and 0 < record["price"] < math.inf)
+        for attempt, delay in enumerate((0, .1, .2, .4, .8), 1):
+            if delay:
+                time.sleep(delay)
+            record["attempts"] = attempt
+            reason = "account"
+            account(mt, c, probe=True)
+            if closing:
+                reason = "exit_history"
+                try:
+                    result = status(mt, p)
+                except (ConnectionError, ValueError):
+                    continue
+                if result["state"] == "closed":
+                    record.update(result)
+                    return record
+                continue
+            reason = "position_missing"
+            positions = mt.positions_get()
+            if not positions:
+                continue
+            reason = "position_conflict"
+            check(len(positions) == 1 and mt.orders_get() == ())
+            x = positions[0]
+            check(x.identifier > 0 and x.ticket > 0 and x.magic == MAGIC
+                  and x.comment == p["id"] and x.symbol == p["symbol"]
+                  and x.type == req["type"] and x.volume == p["volume"])
+            reason = "price_or_stops"
+            check(x.price_open == record["price"] and x.sl == req.get("sl", 0)
+                  and x.tp == req.get("tp", 0))
+            reason = "history_unavailable"
+            deals = mt.history_deals_get(position=x.identifier)
+            if deals is None:
+                continue
+            if not deals:
+                deals = mt.history_deals_get(ticket=order)
+                if deals is None:
+                    continue
+            if deals:
+                reason = "deal_conflict"
+                check(len(deals) == 1)
+                d = deals[0]
+                check(d.position_id == x.identifier and d.ticket == record["deal"]
+                      and d.order == order and d.magic == MAGIC and d.entry == mt.DEAL_ENTRY_IN
+                      and d.symbol == x.symbol and d.volume == x.volume)
+                evidence = "deal"
+            else:
+                orders = mt.history_orders_get(ticket=order)
+                if orders is None:
+                    continue
+                if orders:
+                    reason = "order_conflict"
+                    check(len(orders) == 1)
+                    o = orders[0]
+                    check(o.ticket == order and o.position_id == x.identifier
+                          and o.magic == MAGIC and o.symbol == x.symbol and o.type == x.type
+                          and o.state == mt.ORDER_STATE_FILLED and o.volume_initial == x.volume)
+                reason = "history_delayed"
+                if attempt < 5:
+                    continue
+                reason = "position_order_mismatch"
+                check(x.identifier == x.ticket == order)
+                evidence = "order_position" if orders else "exact_position"
+            reason = "position_changed"
+            receipt = dict(p, position=x.identifier, order_id=order,
+                           stop_price=x.sl, target_price=x.tp)
+            observed = status(mt, receipt)
+            check(observed["state"] == "open" and observed["ticket"] == x.ticket
+                  and observed["entry_price"] == x.price_open)
+            account(mt, c, probe=True)
+            record.update(state="filled", evidence=evidence, id=p["id"], side=p["side"],
+                          position=x.identifier, entry_ms=observed["entry_ms"],
+                          stop_price=x.sl, target_price=x.tp)
+            return record
+    except Exception:
+        pass
+    finally:
+        record["confirm_ms"] = round((time.monotonic() - start) * 1000)
+    return dict(record, state="unconfirmed", reason=reason)
+
+
 def execute(mt, c, op, p):
+    if c.get("manual_demo") and op == "inspect":
+        account(mt, c, probe=True)
+        return inspect_demo(mt, c)
     if c.get("manual_demo") and op in ("check", "status"):
         a = account(mt, c, probe=True)
         if op == "check":
@@ -292,6 +391,8 @@ def execute(mt, c, op, p):
                 else "unconfirmed"
             ),
         )
+    if c.get("manual_demo"):
+        return confirm_demo(mt, c, p, request, record, close)
     try:
         account(mt, c)
         if close:
@@ -312,9 +413,6 @@ def execute(mt, c, op, p):
         check(record["position"] > 0 and record["order_id"] > 0)
         observed = status(mt, dict(p, **record))
         check(observed["state"] == "open")
-        if c.get("manual_demo"):
-            record["entry_ms"] = observed["entry_ms"]
-            record["price"] = observed["entry_price"] or record["price"]
         return dict(record, state="filled", side=p["side"], id=p["id"])
     except Exception:
         return dict(record, state="unconfirmed")

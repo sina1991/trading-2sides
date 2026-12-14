@@ -8,10 +8,30 @@
 {% set leg=t.legs.get(r,{}) %}{% set a=leg.get('open',{}) %}{% set q=leg.get('status',{}) %}
 <p>{{name}} · <bdi>{{leg.get('intent',{}).side}} {{a.state}} {{a.code}} {{q.state}} {{q.reason}}</bdi>
 {% if a.sent_ms %} · ارسال {{(a.sent_ms/1000)|utc}} · پاسخ {{a.duration_ms}} ms{% endif %}
+{% if a.attempts %} · تأیید {{a.confirm_ms}} ms در {{a.attempts}} خواندن · {{a.evidence|default(a.reason)}}{% endif %}
+{% if leg.close %} · خروج {{leg.close.state}} {{leg.close.reason}} · پاسخ {{leg.close.duration_ms}} ms · تأیید {{leg.close.confirm_ms}} ms{% endif %}
 {% if a.entry_ms %} · ورود {{(a.entry_ms/1000)|utc}}{% endif %}
 · قیمت ورود {{a.price|default('—')}} · خروج {{q.exit_price|default('—')}} · سود و زیان {{q.net|default(q.floating|default('—'))}} USD</p>
 {% endfor %}
 {% if t.state=='review' or t.warning %}<strong style="color:#ffa495">هر دو ترمینال را فوراً بررسی کنید. احتمال باقی ماندن پوزیشن باز وجود دارد. ورود جدید مسدود است.</strong>{% endif %}
+{% if t.request_to_prop_ms is defined %}<p>ثبت درخواست تا ارسال پراپ {{t.request_to_prop_ms}} ms · فاصلهٔ ورود در MT5 {{t.entry_gap_ms|default('—')}} ms</p>{% endif %}
+{% if t.inspection %}
+{% for role,row in t.inspection.accounts.items() %}
+<p>{{role}} · {{row.checked|utc}} · {% if row.state=='observed' %}باز {{row.positions|length}} · معلق {{row.pending}}
+{% for x in row.positions %}<br><bdi>{{x.symbol}} {{x.side}} {{x.volume}} · Entry {{x.price}} · SL {{x.sl}} · TP {{x.tp}} · P/L {{x.pnl}} USD</bdi>{% endfor %}
+{% else %}خواندن ناموفق · وضعیت نامعلوم{% endif %}</p>
+{% endfor %}
+<p>{{'در آخرین بررسی هر دو حساب خالی بودند.' if t.inspection.empty else 'خالی بودن هر دو حساب تأیید نشد.'}}</p>
+{% endif %}
+{% if t.state=='reconciled' %}<p>قفل رفع شد. نتیجهٔ مالی معاملهٔ قبلی از این بررسی مشخص نمی‌شود.</p>{% endif %}
+{% if current and t.state=='review' %}
+<p>مرحلهٔ توقف {{t.stage|default('—')}} · {{t.review_reason|default('علت دقیق در نسخهٔ قبلی ثبت نشده است')}}</p>
+<form method=post action="{{url_for('phase',i=1)}}">{{hidden('demo_inspect')}}<input type=hidden name=id value="{{t.id}}"><button name=confirm value=demo>بررسی مجدد هر دو حساب</button></form>
+{% if t.inspection and t.inspection.empty %}
+<form method=post action="{{url_for('phase',i=1)}}">{{hidden('demo_release')}}<input type=hidden name=id value="{{t.id}}">
+<label><input required type=checkbox name=confirm value=demo>رفع قفل پس از بررسی دوباره را تأیید می‌کنم</label><button>رفع قفل بدون ارسال سفارش</button></form>
+{% endif %}
+{% endif %}
 {% if t.state=='blocked' %}<p>بررسی پیش از ورود ناموفق بود. سفارش ارسال نشد. مجوز معامله، قیمت و وضعیت هر دو ترمینال را بررسی کنید.</p>{% endif %}
 {% if current and t.state=='paired' and not t.close_requested %}
 <form method=post action="{{url_for('phase',i=1)}}">{{hidden('demo_close')}}<input type=hidden name=id value="{{t.id}}"><button class=stop name=confirm value=demo>Close Pair</button></form>

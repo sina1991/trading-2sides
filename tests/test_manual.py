@@ -19,6 +19,11 @@ class Demo(Terminal):
     def order_send(self, req):
         ack = super().order_send(req)
         ack.price = 2000 if req["type"] else 2000.1
+        if self.pos and "position" not in req:
+            self.pos.profit = 0.0
+            self.pos.comment = req["comment"]
+            self.pos.price_open = ack.price
+            self.pos.time_msc = time.time_ns() // 1000000
         return ack
 
 
@@ -183,3 +188,135 @@ class ManualTests(unittest.TestCase):
         self.lab.step(1)
         self.assertIn("Close Pair",c.get("/phase/1",**kw).text)
         self.assertNotIn("Close Pair",c.get("/",**kw).text)
+
+    def delayed(self, mode):
+        m = self.mt["prop"]
+        original = m.history_deals_get
+        def align():
+            m.pos.ticket = m.pos.identifier = m.history[0].position_id = 1
+        m.after = align
+        reads = []
+        def history(position=None, ticket=None):
+            reads.append((position, ticket))
+            if mode == "ticket" and ticket == 1:
+                return original(1)
+            if mode == "late" and len(reads) >= 5:
+                return original(1)
+            return ()
+        m.history_deals_get = history
+        m.history_orders_get = lambda ticket: ()
+        return m
+
+    def run_pair(self):
+        self.start()
+        with patch("lab.mt5_worker.time.sleep"):
+            self.lab.step(1)
+        self.assertEqual(len(self.mt["prop"].sent), 1)
+        return self.trial()["legs"]["prop"]["open"]
+
+    def test_empty_history_done(self):
+        self.delayed("empty")
+        ack = self.run_pair()
+        self.assertEqual((ack["code"], ack["attempts"], ack["evidence"]),
+                         (10009, 5, "exact_position"))
+        self.assertEqual(self.trial()["state"], "paired")
+
+    def test_late_history(self):
+        self.delayed("late")
+        ack = self.run_pair()
+        self.assertEqual((ack["attempts"], ack["evidence"]), (3, "deal"))
+
+    def test_ticket_history(self):
+        self.delayed("ticket")
+        ack = self.run_pair()
+        self.assertEqual((ack["attempts"], ack["evidence"]), (1, "deal"))
+
+    def test_wrong_identifier(self):
+        m = self.delayed("empty")
+        m.after = None
+        self.assertEqual(self.run_pair()["reason"], "position_order_mismatch")
+        self.assertFalse(self.mt["personal"].sent)
+
+    def test_wrong_comment(self):
+        m = self.mt["prop"]
+        send = m.order_send
+        def altered(req):
+            ack = send(req)
+            m.pos.comment = "other"
+            return ack
+        m.order_send = altered
+        self.assertEqual(self.run_pair()["reason"], "position_conflict")
+        self.assertFalse(self.mt["personal"].sent)
+
+    def test_conflicting_order_history(self):
+        from types import SimpleNamespace
+        m = self.delayed("empty")
+        m.history_orders_get = lambda ticket: (SimpleNamespace(ticket=ticket, position_id=2),)
+        self.assertEqual(self.run_pair()["reason"], "order_conflict")
+        self.assertFalse(self.mt["personal"].sent)
+
+    def test_recheck_before_release(self):
+        self.start()
+        self.boot()
+        uid = self.trial()["id"]
+        with self.assertRaises(ValueError):
+            self.lab.reconcile(uid, release=True)
+        self.lab.reconcile(uid)
+        self.mt["personal"].orders_get = lambda: (object(),)
+        self.lab.reconcile(uid, release=True)
+        self.assertEqual(self.trial()["state"], "review")
+        self.mt["personal"].orders_get = lambda: ()
+        self.lab.reconcile(uid)
+        self.mt["prop"].t.connected = False
+        self.lab.reconcile(uid, release=True)
+        self.assertEqual(self.trial()["state"], "review")
+        self.mt["prop"].t.connected = True
+        self.lab.reconcile(uid)
+        self.lab.reconcile(uid, release=True)
+        self.boot()
+        self.assertEqual(self.trial()["state"], "reconciled")
+        self.assertFalse(self.lab.load(1)["quotes"])
+        self.assertTrue(all(op == "inspect" for _, op in self.ops))
+
+    def test_review_form_with_position(self):
+        self.mt["personal"].problem = "timeout"
+        self.run_pair()
+        c = create(self.lab, "test").test_client()
+        origin = "http://127.0.0.1:8792"
+        kw = dict(base_url=origin, auth=("operator", "test"))
+        html = c.get("/demo", **kw).text
+        data = dict(csrf=re.search('name=csrf value="([^"]+)', html)[1],
+                    id=self.trial()["id"], action="demo_inspect", confirm="demo")
+        self.assertEqual(c.post("/phase/1", data=data, headers={"Origin":origin}, **kw).status_code, 303)
+        html = c.get("/demo", **kw).text
+        self.assertIn("Entry 2000.1", html)
+        self.assertNotIn("demo_release", html)
+        self.assertEqual(self.trial()["state"], "review")
+
+    def test_restart_in_flight(self):
+        self.start()
+        for state in ("sending", "closing"):
+            s = self.lab.load(1)
+            s["trial"]["state"] = state
+            self.lab.save(1, s)
+            self.boot()
+            self.lab.step(1)
+            self.assertEqual(self.trial()["state"], "review")
+            self.assertFalse(self.ops)
+
+    def test_close_waits_for_history_without_resend(self):
+        self.run_pair()
+        m = self.mt["prop"]
+        history = m.history_deals_get
+        reads = []
+        def delayed_exit(position):
+            reads.append(position)
+            return () if len(reads) == 1 else history(position)
+        m.history_deals_get = delayed_exit
+        self.lab.close_pair(self.trial()["id"])
+        with patch("lab.mt5_worker.time.sleep"):
+            self.lab.step(1)
+        self.assertEqual(self.trial()["state"], "closed")
+        self.assertEqual(self.trial()["legs"]["prop"]["close"]["attempts"], 2)
+        self.assertEqual([len(mt.sent) for mt in self.mt.values()], [2, 2])
+        self.assertTrue(all(mt.pos is None for mt in self.mt.values()))
