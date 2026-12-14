@@ -105,3 +105,33 @@ class Headless(unittest.TestCase):
             self.assertEqual(state["quotes"]["prop"]["diagnostic"], "MT5_INIT -10005")
             self.assertNotIn("private text", str(state))
             self.assertEqual(term.sent, [])
+
+    def test_snapshot_process_and_display(self):
+        import os, sys, json
+        from lab import broker
+        (self.root / "MetaTrader5.py").write_text("""
+from types import SimpleNamespace
+def initialize(path, **kw): return True
+def shutdown(): pass
+def terminal_info(): return SimpleNamespace(connected=True)
+def account_info():
+    return SimpleNamespace(login=11, server="Broker", currency="USD", balance=1234.56, equity=1230.25)
+""")
+        terminal = self.root / "terminal64.exe"
+        terminal.touch()
+        runtime = probe.Probe(self.root / "db", Fernet.generate_key())
+        self.addCleanup(runtime.db.close)
+        runtime.register(1, "prop", "11", "Broker", "fixture")
+        env = dict(MT5_1_PROP=str(terminal), PYTHONPATH=str(self.root),
+                   MT5_READER_CMD=json.dumps([sys.executable, "reader.py"]))
+        with patch.dict(os.environ, env):
+            self.assertTrue(runtime.test(1, "prop"))
+            client = create(runtime, "abc").test_client()
+            for page in ["/", "/phase/1"]:
+                r = client.get(page, base_url="http://127.0.0.1:8792", auth=("operator","abc"))
+                self.assertIn("1234.56 USD", r.text)
+                self.assertIn("1230.25 USD", r.text)
+                self.assertNotIn("fixture", r.text)
+            terminal.unlink()
+            self.assertFalse(runtime.test(1, "prop"))
+            self.assertEqual(runtime.public(1)["quotes"]["prop"]["diagnostic"], "TERMINAL_MISSING")

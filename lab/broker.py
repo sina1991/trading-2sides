@@ -21,14 +21,32 @@ def call(i, role, c, op, p):
     cmd = json.loads(os.environ["MT5_READER_CMD"])
     require(isinstance(cmd, list) and cmd[-1] == "reader.py")
     if op == "probe":
-        # Wine children can keep inherited stdout pipes open after Python exits.
-        with os.fdopen(os.memfd_create("probe"), "w+b") as output:
+        # Match the installer's working Wine -c invocation. Only trusted static
+        # source goes on the command line, never account data or credentials.
+        source = Path(__file__).with_name("snapshot.py").read_text(encoding="utf-8")
+        with os.fdopen(os.memfd_create("probe"), "w+b") as output, \
+                os.fdopen(os.memfd_create("diagnostic"), "w+b") as errors:
             result = subprocess.run(
-                cmd[:-1] + ["mt5_worker.py"],
-                input=json.dumps([path, c, op, p]).encode() + b"\n",
-                cwd=Path(__file__).parent, stdout=output,
-                stderr=subprocess.DEVNULL, timeout=50, check=True,
+                cmd[:-1] + ["-c", source],
+                input=json.dumps([path, c]).encode() + b"\n",
+                cwd=Path.home(), stdout=output, stderr=errors, timeout=50,
             )
+            if result.returncode:
+                errors.seek(0)
+                data = errors.read(16384).lower()
+                for marker, label in (
+                    (b"permission denied", "WINE_PERMISSION"),
+                    (b"could not load kernel32", "WINE_KERNEL"),
+                    (b"failed to open", "WINE_PATH"),
+                    (b"cannot open display", "WINE_DISPLAY"),
+                    (b"fatal python error", "PYTHON_STARTUP"),
+                    (b"syntaxerror", "PYTHON_SYNTAX"),
+                    (b"importerror", "PYTHON_IMPORT"),
+                    (b"modulenotfounderror", "PYTHON_MODULE"),
+                ):
+                    if marker in data:
+                        raise ProbeFailure(label)
+                result.check_returncode()
             output.seek(0)
             return json.loads(output.read(8192))
     result = subprocess.run(

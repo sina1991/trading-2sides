@@ -12,7 +12,7 @@ def observe(i, role, credentials, op, params):
         code = result.get("code")
         if type(code) is int and -100000 <= code <= 0:
             raise ProbeFailure(f"MT5_INIT {code}")
-    if failure in ("TERMINAL_OFFLINE", "NO_ACCOUNT", "IDENTITY_MISMATCH"):
+    if failure in ("TERMINAL_MISSING", "TERMINAL_OFFLINE", "NO_ACCOUNT", "IDENTITY_MISMATCH"):
         raise ProbeFailure(failure)
     return result
 
