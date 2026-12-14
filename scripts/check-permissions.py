@@ -144,6 +144,48 @@ if __name__ == "__main__":
 '''
 
 
+DRY = r"""
+def dry(mt, path, pin, role):
+    report = {"stage": "INIT"}
+    try:
+        if not mt.initialize(path, portable=True, timeout=8000):
+            report["last_error"] = int(mt.last_error()[0])
+            return report
+        flags = permissions(mt, path, pin)
+        if "error" in flags:
+            return flags
+        if not (flags["terminal_trade_allowed"] and not flags["python_api_disabled"]
+                and flags["account_trade_allowed"] and flags["account_expert_allowed"]):
+            return dict(flags, stage="PERMISSIONS")
+        p = dict(symbol="XAUUSD", volume=.01, role=role, deviation=30,
+                 side="BUY" if role=="prop" else "SELL", id="0000000000000000-"+role)
+        if role=="prop":
+            p.update(sl=3.0, tp=7.0)
+        prepare(mt,p,report=report)
+    except Exception as exc:
+        report["exception"] = type(exc).__name__
+        try:
+            report["last_error"] = int(mt.last_error()[0])
+        except Exception:
+            pass
+    finally:
+        mt.shutdown()
+    return report
+
+if __name__ == "__main__":
+    print(json.dumps(dry(mt,*json.loads(sys.stdin.buffer.readline(2048)))),flush=True)
+"""
+
+
+def dry_source(worker):
+    # Reuse the exact request checks, excluding all execution and UI functions.
+    source = (WORKER.split("def inspect(")[0] + WORKER[WORKER.index("def permissions("):WORKER.index("def focus(")]
+              + worker[:worker.index("def position(")] + DRY)
+    if "order_send" in source or "keybd_event" in source:
+        raise ValueError("Unexpected action in diagnostic")
+    return source
+
+
 def xfocus(pin, run=subprocess.run):
     """Ask Openbox to activate a single pinned MT5 window. Never send keys via X."""
     import hashlib
@@ -194,6 +236,9 @@ def check(enable):
         cmd = ["/opt/wine-devel/bin/wine", r"C:\Python311\python.exe", "-c", WORKER]
         if path != "C:\\" + role.capitalize() + "\\terminal64.exe":
             return {"error":"WRONG_PATH"}
+        if mode == "dry":
+            cmd[-1] = DRY_SOURCE
+            return run_snapshot(cmd, [path, pin, role.lower()], timeout=26)
         if mode == "enable":
             now = run_snapshot(cmd, [path, pin, "preflight"], timeout=22)
             if "error" in now or now["terminal_trade_allowed"]:
@@ -206,6 +251,10 @@ def check(enable):
         return run_snapshot(cmd, [path, pin, mode], timeout=26)
 
     roles = ("PROP", "PERSONAL")
+    if sys.argv[2:] == ["--check-buy"]:
+        for role in roles:
+            print(role, call(role, "dry"), flush=True)
+        return
     if enable:
         for mode in ("preflight", "enable"):
             for role in roles:
@@ -228,7 +277,7 @@ def check(enable):
 
 
 def main():
-    if sys.argv[1:] not in ([], ["--enable-demo-algo"]):
+    if sys.argv[1:] not in ([], ["--enable-demo-algo"], ["--check-buy"]):
         raise SystemExit("Use no arguments or --enable-demo-algo")
     import fcntl
     lock = open("/run/lock/twosides-permissions.lock", "a")
@@ -254,6 +303,9 @@ def main():
                WINEDEBUG="-all", LANG="C.UTF-8")
     user = pwd.getpwnam("twosides-demo")
     code = Path(__file__).read_text()
+    if sys.argv[1:] == ["--check-buy"]:
+        worker = (Path(__file__).resolve().parents[1]/"lab/mt5_worker.py").read_text()
+        code = "DRY_SOURCE = " + repr(dry_source(worker)) + "\n" + code
     os.chdir(env["HOME"])
     os.execve("/usr/bin/nsenter", ["nsenter", "-t", pid, "-m", "--", "/usr/bin/setpriv",
               "--reuid", str(user.pw_uid), "--regid", str(user.pw_gid), "--clear-groups",

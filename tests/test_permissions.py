@@ -92,3 +92,25 @@ class Permissions(unittest.TestCase):
         self.scope["focus"] = lambda *args: lambda: "MODIFIER_OR_E_HELD"
         self.assertEqual(self.read("enable")["error"],"MODIFIER_OR_E_HELD")
         self.assertFalse(self.mt.sent)
+
+    def test_dry(self):
+        root = Path(__file__).resolve().parents[1]
+        src = runpy.run_path(str(root/"scripts/check-permissions.py"))
+        worker = src["dry_source"]((root/"lab/mt5_worker.py").read_text())
+        self.assertNotIn("order_send",worker)
+        scope = {"__name__":"test"}
+        with patch.dict(sys.modules, MetaTrader5=self.mt):
+            exec(worker, scope)
+        for role in ("prop","personal"):
+            def run():
+                return scope["dry"](self.mt,r"C:\Prop\terminal64.exe",
+                                    hashlib.sha256(b"11").hexdigest(),role)
+            self.mt.problem = ""
+            result = run()
+            self.assertEqual(result["stage"],"READY")
+            self.assertEqual(result["sl"],1997.1 if role=="prop" else None)
+            self.mt.problem = "stale"
+            self.assertEqual(run()["stage"],"TICK_TIME")
+            self.mt.problem = "check"
+            self.assertEqual(run()["retcode"],1)
+        self.assertFalse(self.mt.sent)

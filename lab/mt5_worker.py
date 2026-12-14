@@ -58,17 +58,32 @@ def price_for_cash(mt, kind, p, entry, cash, sign, meta):
     return price
 
 
-def prepare(mt, p, closing=None):
+def prepare(mt, p, closing=None, *, report=None):
+    if report is None:
+        report = {}
+    report["stage"] = "SYMBOL_SELECT"
     symbol = p["symbol"]
     check(mt.symbol_select(symbol, True))
+    report["stage"] = "SYMBOL_INFO"
     meta = mt.symbol_info(symbol)
+    check(meta)
+    for field in ("volume_min", "volume_step", "trade_tick_size", "filling_mode",
+                  "trade_stops_level", "point", "trade_mode", "trade_exemode"):
+        report[field] = getattr(meta, field, None)
+    report["stage"] = "NO_TICK"
     tick = mt.symbol_info_tick(symbol)
+    check(tick)
+    report.update(stage="INVALID_QUOTE", bid=tick.bid, ask=tick.ask,
+                  tick_age_seconds=round(time.time()-tick.time, 3))
+    check(0 < tick.bid <= tick.ask)
+    report["stage"] = "TICK_TIME"
     check(
         meta
         and tick
         and 0 < tick.bid <= tick.ask
         and -2 <= time.time() - tick.time <= 15
     )
+    report["stage"] = "VOLUME"
     volume = p["volume"]
     check(meta.volume_min <= volume <= meta.volume_max and meta.volume_step > 0)
     steps = volume / meta.volume_step
@@ -77,6 +92,7 @@ def prepare(mt, p, closing=None):
     buy = (p["side"] == "BUY") != (closing is not None)
     kind = mt.ORDER_TYPE_BUY if buy else mt.ORDER_TYPE_SELL
     entry = tick.ask if buy else tick.bid
+    report["stage"] = "FILLING_POLICY"
     if meta.filling_mode & 1:
         filling = mt.ORDER_FILLING_FOK
     elif meta.filling_mode & 2:
@@ -96,18 +112,25 @@ def prepare(mt, p, closing=None):
     if meta.trade_exemode != mt.SYMBOL_TRADE_EXECUTION_MARKET:
         req["price"] = entry
     if closing is None:
+        report["stage"] = "POSITIONS_OR_ORDERS"
         empty(mt)
         check(p["role"] in ("personal", "prop"))
         if p["role"] == "prop":
             sign = 1 if buy else -1
+            report["stage"] = "SL_CALC"
             req["sl"] = price_for_cash(mt, kind, p, entry, -p["sl"], -sign, meta)
+            report["stage"] = "TP_CALC"
             req["tp"] = price_for_cash(mt, kind, p, entry, p["tp"], sign, meta)
         else:
             check("sl" not in p and "tp" not in p)
     else:
         req["position"] = closing.ticket
+    report.update(stage="ORDER_CHECK", sl=req.get("sl"), tp=req.get("tp"))
     checked = mt.order_check(req)
+    if checked is not None:
+        report["retcode"] = int(checked.retcode)
     check(checked is not None and checked.retcode == 0)
+    report["stage"] = "READY"
     return req
 
 
