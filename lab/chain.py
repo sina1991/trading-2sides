@@ -44,9 +44,11 @@ class Chain(Direct):
     chain = True
 
     def __init__(self, path, key, **kwargs):
+        prepare = kwargs.pop("prepare_terminal", None)
         super().__init__(path, key, transport=kwargs.pop("transport", transport), **kwargs)
         self.review_due = {}
         self.preparation_due = {}
+        self.prepare_terminal = prepare
 
     def register(self, i, *args, **kwargs):
         with self.lock[i]:
@@ -96,6 +98,29 @@ class Chain(Direct):
                     s["quotes"][r] = dict(connected=False,checked=self.clock(),diagnostic=code)
             empty = all(x.get("state")=="observed" and x.get("positions")==[] and x.get("pending")==0
                         for x in rows.values())
+            pair = s.get("pair", {})
+            prop = pair.get("prop", {})
+            ack = prop.get("open", {})
+            if empty and prop.get("result") == "unconfirmed" and not pair.get("personal"):
+                try:
+                    require(ack.get("code") == 10009 and ack.get("volume") == prop["intent"]["volume"])
+                    p = dict(prop["intent"], **{k:ack[k] for k in ("order_id","deal")})
+                    result = self.transport(i,"prop",s["accounts"]["prop"],"recover",p)
+                    require(result["state"] == "closed" and result["reason"] in ("sl","tp"))
+                    require(abs(s["quotes"]["prop"]["balance"]-p["balance"]-result["net"]) < .005)
+                    require(abs(s["quotes"]["personal"]["balance"]-s["personal_base"]-s["personal_pnl"]) < .005)
+                    require((result["reason"] == "sl" and result["net"] < 0)
+                            or (result["reason"] == "tp" and result["net"] > 0))
+                    prop.update(net=result["net"], result="closed", recovery=result)
+                    pair.update(personal=dict(net=0, result="not_sent"), day=s["day"], incomplete=True)
+                    s.setdefault("closed",[]).append(pair)
+                    s.update(pair={}, pnl=round(s["quotes"]["prop"]["balance"]-s["base"],2),
+                             day_pnl=round(s["day_pnl"]+result["net"],2),
+                             losses=s["losses"]+int(result["net"]<0),
+                             reason="prop close verified; personal was not submitted", resume_reconciled=True)
+                    self.save(i,s,"unpaired prop close reconciled")
+                except Exception as exc:
+                    s["recovery_error"] = probe_error(exc)
             previous = s.get("inspection",{}).get("empty") is True
             if (not s.get("pair") and not s.get("closed") and s.get("stage") in
                     ("prop check","personal check") and s["count"] == 1):
@@ -112,6 +137,28 @@ class Chain(Direct):
                     s["reason"] = "accounts empty; chain accounting requires review"
             self.review_due[i] = self.clock() + (30 if empty else 60)
             self.save(i,s,"broker inspection "+s["status"] if release or previous != empty else None)
+
+    def resume_reconciled(self, i):
+        with self.lock[i]:
+            self.reconcile(i)
+            s = self.load(i)
+            require(s["status"] == "review" and s.get("resume_reconciled") is True and not s.get("pair")
+                    and s.get("inspection",{}).get("empty") is True
+                    and s.get("closed") and s["closed"][-1].get("incomplete") is True)
+            require(abs(s["quotes"]["prop"]["balance"]-s["base"]-s["pnl"]) < .005
+                    and abs(s["quotes"]["personal"]["balance"]-s["personal_base"]-s["personal_pnl"]) < .005)
+            if s["quotes"]["prop"]["balance"] >= s["target"]:
+                state = "passed"
+            elif s["count"] >= 5 or s["pnl"] <= -s["base"]*.10 or s["day_pnl"] <= -s["base"]*.05:
+                state = "ended"
+            elif s["quotes"]["personal"]["balance"] <= 0:
+                state = "exhausted"
+            else:
+                state = "day_limit" if s["losses"] >= 2 else "armed"
+            s.update(status=state,reason="",armed_at=self.clock())
+            s.pop("recovery_error",None)
+            s.pop("resume_reconciled",None)
+            self.save(i,s,"reconciled chain resumed")
 
     def halt(self, i, s, reason):
         s.pop("inspection",None)
@@ -140,6 +187,14 @@ class Chain(Direct):
                             and q["server"] == c["server"] and q["currency"] == "USD")
                     s["quotes"][role] = dict(connected=True, checked=self.clock(), since=s["quotes"].get(role,{}).get("since",self.clock()),
                                               currency="USD",balance=q["balance"],equity=q["equity"])
+                    if s["status"] == "setup" and (self.transport is transport or self.prepare_terminal):
+                        stage = "PERMISSIONS"
+                        from .demo_permissions import prepare_terminal
+                        result = (self.prepare_terminal or prepare_terminal)(i, role, c)
+                        if result.get("state") != "ready":
+                            rows.append(dict(role=role, side="—", state="blocked", stage=stage,
+                                             diagnostic=result.get("error", "PERMISSION_NOT_CONFIRMED")))
+                            continue
                     stage = "SPEC"
                     spec = self.transport(i,role,c,"spec",dict(symbol="XAUUSD"))
                     require(spec["state"] == "spec")
@@ -178,6 +233,7 @@ class Chain(Direct):
             cfg = phase_policy.settings(i, spec["loss"])
             self.start(i, cfg, spec["day"])
             s = self.load(i)
+            s.pop("inspection",None)
             s["automatic_policy"] = True
             s["market_checked"] = self.clock()
             self.save(i, s, "simulator policy applied; broker day automatic")
@@ -204,7 +260,7 @@ class Chain(Direct):
         data["chain_rows"] = [
             dict(number=n+1, result="L" if pair["prop"]["net"] < 0 else "W",
                  prop_net=pair["prop"]["net"], personal_net=pair["personal"]["net"],
-                 day=pair.get("day", "—"))
+                 day=pair.get("day", "—"), incomplete=pair.get("incomplete",False))
             for n,pair in enumerate(closed)]
         data["path"] = "".join(row["result"] for row in data["chain_rows"])
         data["next_position"] = min(data["count"]+1, 5)

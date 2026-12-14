@@ -147,6 +147,11 @@ def create(lab, token, operator=None):
                     else:
                         lab.close_pair(f["id"])
                     return redirect(request.path, 303)
+                if getattr(lab, "chain", False) is True and action == "chain_resume":
+                    if f.get("confirm") != "demo":
+                        abort(400)
+                    lab.resume_reconciled(i)
+                    return redirect(request.path,303)
                 if getattr(lab, "chain", False) is True and action == "margin_check":
                     lab.check_margin(i)
                     return redirect(request.path,303)

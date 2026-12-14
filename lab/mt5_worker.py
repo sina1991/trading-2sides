@@ -236,6 +236,24 @@ def inspect_demo(mt, c):
         for x in positions])
 
 
+def recover_demo(mt, c, p):
+    """Resolve an acknowledged entry from its exact deal, without submitting orders."""
+    account(mt, c, probe=True)
+    check(p["order_id"] > 0 and p["deal"] > 0)
+    deals = mt.history_deals_get(ticket=p["deal"])
+    check(deals is not None and len(deals) == 1)
+    d = deals[0]
+    check(d.ticket == p["deal"] and d.order == p["order_id"]
+          and d.magic == MAGIC and d.entry == mt.DEAL_ENTRY_IN
+          and d.symbol == p["symbol"] and d.volume == p["volume"]
+          and d.type == (mt.ORDER_TYPE_BUY if p["side"] == "BUY" else mt.ORDER_TYPE_SELL)
+          and d.position_id > 0)
+    receipt = dict(p, position=d.position_id)
+    observed = status(mt, receipt)
+    account(mt, c, probe=True)
+    return dict(observed, position=d.position_id, evidence="exact_entry_deal")
+
+
 def confirm_demo(mt, c, p, req, record, closing):
     start = time.monotonic()
     order = record["order_id"]
@@ -323,6 +341,8 @@ def confirm_demo(mt, c, p, req, record, closing):
 
 
 def execute(mt, c, op, p):
+    if c.get("chain_demo") and op == "recover":
+        return recover_demo(mt, c, p)
     if c.get("manual_demo") and op == "inspect":
         account(mt, c, probe=True)
         return inspect_demo(mt, c)

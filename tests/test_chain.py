@@ -307,3 +307,55 @@ class ChainTests(unittest.TestCase):
         self.assertFalse(any(m.sent for m in self.mt.values()))
         self.lab.register(1,"personal","999","MetaQuotes-Demo","fake")
         self.assertNotIn("margin_report",self.lab.public(1))
+
+    def stopped_before_confirmation(self):
+        mt = self.mt[1,"prop"]
+        original = mt.history_deals_get
+        def history(position=None, ticket=None):
+            if ticket is not None:
+                return tuple(d for d in mt.history if getattr(d,"ticket",None) == ticket)
+            return original(position)
+        mt.history_deals_get = history
+        def stop():
+            mt.history[0].type = mt.pos.type
+            mt.exit(mt.DEAL_REASON_SL,-120)
+        mt.after = stop
+        self.start(1)
+        self.step(1)
+        self.assertEqual(self.lab.load(1)["status"],"review")
+        return mt
+
+    def test_exact_closed_entry_recovered_once_and_resume_keeps_loss(self):
+        mt = self.stopped_before_confirmation()
+        for _ in range(2):
+            self.lab.reconcile(1)
+        s = self.lab.load(1)
+        self.assertEqual((s["pnl"],s["day_pnl"],s["losses"],s["count"]),(-120,-120,1,1))
+        self.assertEqual(len(s["closed"]),1)
+        self.assertTrue(s["closed"][0]["incomplete"])
+        self.assertEqual(s["closed"][0]["personal"]["result"],"not_sent")
+        self.assertEqual(s["status"],"review")
+        self.assertFalse(self.mt[1,"personal"].sent)
+        self.assertEqual(len(mt.sent),1)
+        self.lab.resume_reconciled(1)
+        s = self.lab.load(1)
+        self.assertEqual((s["status"],s["losses"],s["count"]),("armed",1,1))
+        self.assertEqual(self.lab.public(1)["required_tp"],600)
+
+    def test_recovery_rejects_wrong_deal_identity(self):
+        mt = self.stopped_before_confirmation()
+        mt.history[0].magic = 0
+        self.lab.reconcile(1)
+        s = self.lab.load(1)
+        self.assertFalse(s.get("closed"))
+        self.assertTrue(s["pair"])
+        with self.assertRaises(ValueError):
+            self.lab.resume_reconciled(1)
+        self.assertEqual(len(mt.sent),1)
+        self.assertFalse(self.mt[1,"personal"].sent)
+
+    def test_prepare_failure_blocks_before_checks_and_orders(self):
+        self.lab.prepare_terminal = lambda *args: dict(error="EXPECTED_FLAT_ACCOUNTS")
+        self.assertFalse(self.lab.check_margin(1))
+        self.assertEqual(self.lab.load(1)["margin_report"]["rows"][0]["stage"],"PERMISSIONS")
+        self.assertFalse(any(m.sent for m in self.mt.values()))

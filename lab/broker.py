@@ -220,7 +220,7 @@ class Direct(Lab):
         ack = self.request(i, s, r, op, p)
         s["pair"][r][op] = {
             k: ack[k]
-            for k in ("code", "order_id", "deal", "position", "volume")
+            for k in ("code", "order_id", "deal", "position", "volume", "reason", "attempts", "confirm_ms", "price", "sent_ms", "stop_price", "target_price")
             if k in ack
         }
         require(ack["state"] in ("filled", "partial", "unconfirmed", "open", "closed"))

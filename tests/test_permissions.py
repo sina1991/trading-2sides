@@ -1,3 +1,4 @@
+import os
 import hashlib
 from pathlib import Path
 import runpy
@@ -193,3 +194,24 @@ class ReviewRecovery(unittest.TestCase):
                          {"error":"INIT", "code":-10005})
         mt.shutdown.assert_called_once()
         mt.order_send.assert_not_called()
+
+    def test_runtime_preparation_targets_slot_and_checks_result(self):
+        from lab.demo_permissions import prepare_terminal
+        from unittest.mock import Mock
+        env = dict(MT5_1_PROP=r"C:\Prop\terminal64.exe", MT5_READER_CMD='["wine", "python", "reader.py"]',
+                   DEMO_PROP_SHA=hashlib.sha256(b"11").hexdigest())
+        ready=dict(terminal_trade_allowed=True,python_api_disabled=False,
+                   account_trade_allowed=True,account_expert_allowed=True)
+        off=dict(ready,terminal_trade_allowed=False)
+        with patch.dict(os.environ,env), patch('lab.demo_permissions.terminal_count',return_value=1), \
+             patch('lab.demo_permissions.run_snapshot',side_effect=[off,ready]) as read, \
+             patch('lab.demo_permissions.xfocus',return_value=None) as focus, \
+             patch('lab.demo_permissions.Path.is_file',return_value=True):
+            self.assertEqual(prepare_terminal(1,'prop',dict(login='11',server='MetaQuotes-Demo')),dict(state='ready'))
+            self.assertEqual([x.args[1][-1] for x in read.call_args_list],['preflight','enable'])
+            focus.assert_called_once_with(env['DEMO_PROP_SHA'],terminal=env['MT5_1_PROP'])
+        with patch.dict(os.environ,env), patch('lab.demo_permissions.terminal_count',return_value=1), \
+             patch('lab.demo_permissions.run_snapshot',return_value=dict(error='EXPECTED_FLAT_ACCOUNTS')), \
+             patch('lab.demo_permissions.xfocus') as focus:
+            self.assertEqual(prepare_terminal(1,'prop',dict(login='11',server='MetaQuotes-Demo'))['error'],'EXPECTED_FLAT_ACCOUNTS')
+            focus.assert_not_called()

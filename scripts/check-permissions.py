@@ -6,142 +6,11 @@ import pwd
 import subprocess
 import sys
 
-WORKER = r'''
-import hashlib, json, ntpath, sys
-import MetaTrader5 as mt
+# Use the same guarded preparation worker as the chain runtime.
+if "WORKER" not in globals():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from lab.demo_permissions import WORKER, xfocus
 
-def inspect(mt, path, pin, mode="read"):
-    try:
-        if not mt.initialize(path, portable=True, timeout=8000):
-            return {"error": "INIT", "code": int(mt.last_error()[0])}
-        return configure(mt, path, pin, mode)
-    finally:
-        mt.shutdown()
-
-
-def permissions(mt, path, pin):
-    t, a = mt.terminal_info(), mt.account_info()
-    if not t or not a or not t.connected:
-        return {"error": "OFFLINE"}
-    if ntpath.normcase(ntpath.normpath(t.path)) != ntpath.normcase(ntpath.dirname(path)):
-        return {"error": "WRONG_TERMINAL"}
-    if (a.server != "MetaQuotes-Demo" or a.trade_mode != mt.ACCOUNT_TRADE_MODE_DEMO
-            or a.currency != "USD" or hashlib.sha256(str(a.login).encode()).hexdigest() != pin):
-        return {"error": "DEMO_IDENTITY_MISMATCH"}
-    return dict(terminal_trade_allowed=bool(t.trade_allowed),
-                python_api_disabled=bool(t.tradeapi_disabled),
-                account_trade_allowed=bool(a.trade_allowed),
-                account_expert_allowed=bool(a.trade_expert))
-
-
-def focus(path, login):
-    import ctypes as ct
-    from ctypes import wintypes as w
-    import time
-    u, k = ct.windll.user32, ct.windll.kernel32
-    callback = ct.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
-    u.EnumWindows.argtypes = [callback, w.LPARAM]
-    u.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, ct.c_int]
-    u.GetWindowThreadProcessId.argtypes = [w.HWND, ct.POINTER(w.DWORD)]
-    u.GetForegroundWindow.restype = w.HWND
-    for func in (u.IsWindowVisible, u.IsWindowEnabled, u.SetForegroundWindow, u.IsIconic):
-        func.argtypes = [w.HWND]
-    u.ShowWindow.argtypes = [w.HWND, ct.c_int]
-    k.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
-    k.OpenProcess.restype = w.HANDLE
-    k.CloseHandle.argtypes = [w.HANDLE]
-    k.QueryFullProcessImageNameW.argtypes = [w.HANDLE,w.DWORD,w.LPWSTR,ct.POINTER(w.DWORD)]
-
-    def matches(hwnd):
-        if not u.IsWindowVisible(hwnd) or not u.IsWindowEnabled(hwnd):
-            return False
-        buf = ct.create_unicode_buffer(2048)
-        u.GetWindowTextW(hwnd, buf, len(buf))
-        if not buf.value.startswith(str(login)+" - MetaQuotes-Demo"):
-            return False
-        pid = w.DWORD()
-        u.GetWindowThreadProcessId(hwnd, ct.byref(pid))
-        handle = k.OpenProcess(0x1000, False, pid.value)
-        if not handle:
-            return False
-        try:
-            size = w.DWORD(len(buf))
-            return (k.QueryFullProcessImageNameW(handle, 0, buf, ct.byref(size))
-                    and ntpath.normcase(buf.value) == ntpath.normcase(path))
-        finally:
-            k.CloseHandle(handle)
-
-    found = []
-    @callback
-    def collect(hwnd, unused):
-        if matches(hwnd):
-            found.append(hwnd)
-        return True
-    u.EnumWindows(collect, 0)
-    if len(found) != 1:
-        return None
-    hwnd = found[0]
-    if u.IsIconic(hwnd):
-        u.ShowWindow(hwnd, 9)
-    if u.GetForegroundWindow() != hwnd:
-        u.SetForegroundWindow(hwnd)
-    for _ in range(20):
-        if u.GetForegroundWindow() == hwnd:
-            break
-        time.sleep(.1)
-
-    def toggle():
-        if not matches(hwnd):
-            return "WINDOW_CHANGED"
-        if u.GetForegroundWindow() != hwnd:
-            return "WINE_FOREGROUND_MISMATCH"
-        if any(u.GetAsyncKeyState(v) & 0x8000 for v in (16,17,18,69,91,92)):
-            return "MODIFIER_OR_E_HELD"
-        u.keybd_event(17, 29, 0, 0)
-        try:
-            u.keybd_event(69, 18, 0, 0)
-            u.keybd_event(69, 18, 2, 0)
-        finally:
-            u.keybd_event(17, 29, 2, 0)
-        return True
-    return toggle
-
-
-def configure(mt, path, pin, mode):
-    import time
-    def read():
-        result = permissions(mt,path,pin)
-        if "error" in result or mode == "read":
-            return result
-        if (result["python_api_disabled"] or not result["account_trade_allowed"]
-                or not result["account_expert_allowed"]):
-            return {"error":"OTHER_PERMISSION_BLOCKED"}
-        if mt.positions_get() != () or mt.orders_get() != ():
-            return {"error":"EXPECTED_FLAT_ACCOUNTS"}
-        return result
-
-    result = read()
-    if mode != "enable" or "error" in result or result["terminal_trade_allowed"]:
-        return result
-    toggle = focus(path, mt.account_info().login)
-    if not toggle:
-        return {"error":"MAIN_WINDOW_NOT_UNIQUE_OR_BLOCKED"}
-    result = read()
-    if "error" in result or result["terminal_trade_allowed"]:
-        return result
-    outcome = toggle()
-    if outcome is not True:
-        return {"error":outcome or "FOCUS_NOT_CONFIRMED"}
-    for _ in range(25):
-        time.sleep(.2)
-        result = read()
-        if "error" in result or result["terminal_trade_allowed"]:
-            return result
-    return {"error":"TOGGLE_NOT_CONFIRMED"}
-
-if __name__ == "__main__":
-    print(json.dumps(inspect(mt, *json.loads(sys.stdin.buffer.readline(2048)))), flush=True)
-'''
 
 
 POSITIONS = r"""
@@ -230,34 +99,6 @@ def dry_source(worker):
     return source
 
 
-def xfocus(pin, run=subprocess.run):
-    """Ask Openbox to activate a single pinned MT5 window. Never send keys via X."""
-    import hashlib
-    import re
-    import time
-
-    def x(*args):
-        p = run(["/usr/bin/xdotool", *args], stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, timeout=4, check=False)
-        return p.stdout.decode("utf8", "replace").strip() if p.returncode == 0 else ""
-
-    def pinned(window):
-        title = x("getwindowname", window)
-        match = re.match(r"^([0-9]+) - MetaQuotes-Demo(?:[: ]|$)", title)
-        return match and hashlib.sha256(match[1].encode()).hexdigest() == pin
-
-    ids = x("search", "--onlyvisible", "--class", r"^terminal64\.exe$").splitlines()
-    matches = [w for w in ids if w.isdecimal() and pinned(w)]
-    if len(matches) != 1:
-        return "X11_WINDOW_NOT_UNIQUE_OR_MISSING"
-    target = matches[0]
-    x("windowraise", target)
-    x("windowactivate", target)
-    for _ in range(20):
-        if x("getactivewindow") == target and pinned(target):
-            return None
-        time.sleep(.1)
-    return "OPENBOX_FOCUS_FAILED"
 
 
 def require_review():
@@ -436,7 +277,9 @@ def main():
     if sys.argv[1:] == ["--recover-review"]:
         env["WINEDLLOVERRIDES"] = "mscoree,mshtml="
     user = pwd.getpwnam("twosides-demo")
-    code = Path(__file__).read_text()
+    import inspect
+    code = ("import subprocess\nfrom pathlib import Path\nWORKER = " + repr(WORKER) + "\n"
+            + inspect.getsource(xfocus) + "\n" + Path(__file__).read_text())
     if sys.argv[1:] == ["--check-buy"]:
         worker = (Path(__file__).resolve().parents[1]/"lab/mt5_worker.py").read_text()
         code = "DRY_SOURCE = " + repr(dry_source(worker)) + "\n" + code
