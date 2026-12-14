@@ -1,4 +1,6 @@
 """Defaults taken from TwoSides.html. Money comes from broker observations."""
+from decimal import Decimal, ROUND_DOWN, ROUND_CEILING
+
 PROP_VOLUME = 0.8
 PERSONAL_RATIO = {1: 12.5, 2: 22.5, 3: 33.75}
 STOP_DISTANCE = 1.50
@@ -6,6 +8,25 @@ TARGET_PERCENT = {1: 8, 2: 5, 3: 6}
 PREVIOUS_COST = {1: 50, 2: 110, 3: 177.5}
 PAYOUT_PERCENT = {1: 0, 2: 0, 3: 80}
 DEVIATION = 30
+
+
+def risk_settings(i, spec, balance):
+    """Cap demo prop volume using the broker's lot grid and SL estimate."""
+    loss, step, minimum, maximum, funds = map(
+        lambda value: Decimal(str(value)),
+        (spec["loss"], spec["volume_step"], spec["volume_min"], spec["volume_max"], balance))
+    if not all(value.is_finite() and value > 0 for value in (loss, step, minimum, maximum, funds)):
+        raise ValueError("invalid risk inputs")
+    baseline = Decimal(str(PROP_VOLUME))
+    budget = (funds * Decimal(".02")).quantize(Decimal(".01"), rounding=ROUND_DOWN)
+    cap = min(baseline, maximum, budget * baseline / loss)
+    volume = (cap / step).to_integral_value(rounding=ROUND_DOWN) * step
+    if volume < minimum:
+        raise ValueError("minimum volume exceeds risk budget")
+    estimate = (loss * volume / baseline).quantize(Decimal(".01"), rounding=ROUND_CEILING)
+    cfg = settings(i, float(estimate))
+    cfg["prop"]["volume"] = float(volume)
+    return cfg
 
 
 def settings(i, loss):

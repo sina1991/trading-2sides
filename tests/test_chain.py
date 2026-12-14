@@ -524,7 +524,9 @@ class ChainTests(unittest.TestCase):
         mt.a.balance = 5900
         self.lab.start_fresh_after_review(1)
         s = self.lab.load(1)
-        self.assertEqual(s["status"], "setup")
-        self.assertIn("118.00", s["reason"])
+        self.assertEqual(s["status"], "armed")
+        self.assertEqual(s["settings"]["prop"]["volume"], .78)
+        self.assertEqual(s["settings"]["prop"]["sl"], 117)
+        self.assertEqual(s["margin_report"]["prop_volume"], .78)
         self.assertEqual(len(s["archives"]), 1)
         self.assertEqual(len(mt.sent), 1)

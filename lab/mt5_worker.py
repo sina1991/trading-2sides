@@ -401,7 +401,8 @@ def execute(mt, c, op, p):
         check(all(math.isfinite(x) and x > 0 for x in losses))
         check(abs(losses[0]-losses[1]) < .005)
         return dict(state="spec", day=datetime.fromtimestamp(tick.time, timezone.utc).date().isoformat(),
-                    loss=round(losses[0],2), tick_size=meta.trade_tick_size)
+                    loss=max(losses), tick_size=meta.trade_tick_size,
+                    volume_min=meta.volume_min, volume_step=meta.volume_step, volume_max=meta.volume_max)
     if op == "ready":
         empty(mt)
         check(p["symbol"] and mt.symbol_select(p["symbol"], True))

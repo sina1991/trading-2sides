@@ -314,6 +314,7 @@ class Chain(Direct):
             rows = []
             specs = {}
             loss = None
+            prop_volume = None
             for role in ROLES:
                 stage = "SESSION"
                 try:
@@ -336,8 +337,12 @@ class Chain(Direct):
                     require(spec["state"] == "spec")
                     specs[role] = spec["day"]
                     if role == "prop":
-                        loss = spec["loss"]
-                    cfg = phase_policy.settings(i,spec["loss"])
+                        stage = "RISK_VOLUME"
+                        cfg = phase_policy.risk_settings(i, spec, q["balance"])
+                        loss = cfg["prop"]["sl"]
+                        prop_volume = cfg["prop"]["volume"]
+                    else:
+                        cfg = phase_policy.settings(i, spec["loss"])
                     for side in ("BUY","SELL"):
                         stage = side
                         intent = dict(cfg[role], side=side, role=role, id="margin-check",
@@ -355,7 +360,7 @@ class Chain(Direct):
                 rows.append(dict(role="MT5",side="—",state="blocked",stage="DAY_MISMATCH"))
             ok = len(rows)==4 and all(x["state"]=="ready" for x in rows)
             previous = s.get("margin_report",{}).get("ok")
-            s["margin_report"] = dict(checked=self.clock(), rows=rows, ok=ok, loss=loss)
+            s["margin_report"] = dict(checked=self.clock(), rows=rows, ok=ok, loss=loss, prop_volume=prop_volume)
             self.preparation_due[i] = self.clock()+90
             self.save(i,s,("margin check ready" if ok else "margin check blocked") if previous != ok else None)
             return ok
@@ -366,8 +371,8 @@ class Chain(Direct):
             if not self.check_margin(i, start=True):
                 return
             spec = self.market(i, self.load(i))
-            cfg = phase_policy.settings(i, spec["loss"])
             state = self.load(i)
+            cfg = phase_policy.risk_settings(i, spec, state["quotes"]["prop"]["balance"])
             limit = round(state["quotes"]["prop"]["balance"] * .02, 2)
             if cfg["prop"]["sl"] > limit:
                 state["reason"] = f"SL {cfg['prop']['sl']:.2f} USD > 2% risk limit {limit:.2f} USD"
@@ -383,7 +388,10 @@ class Chain(Direct):
     def public(self, i):
         data = super().public(i)
         data["archived_count"] = len(data.pop("archives", []))
-        data["policy"] = dict(prop_volume=phase_policy.PROP_VOLUME,
+        volume = data["settings"].get("prop", {}).get("volume")
+        if data["status"] == "setup":
+            volume = data.get("margin_report", {}).get("prop_volume")
+        data["policy"] = dict(prop_volume=volume or phase_policy.PROP_VOLUME,
                               personal_volume=phase_policy.settings(i,120)["personal"]["volume"],
                               distance=phase_policy.STOP_DISTANCE,
                               target_percent=phase_policy.TARGET_PERCENT[i])
