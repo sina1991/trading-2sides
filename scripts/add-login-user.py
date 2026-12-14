@@ -1,4 +1,5 @@
 """Local Keycloak provisioning for an existing 30na installation."""
+import argparse
 import getpass
 import http.client
 import json
@@ -63,8 +64,16 @@ def grant_all(realm, token, client, role):
 
 
 def main():
-    if os.geteuid() or not sys.stdin.isatty() or sys.argv[1:] not in ([], ["--admin"], ["--all-admins"]):
-        raise SystemExit("Run interactively as root: python3 -I scripts/add-login-user.py [--admin | --all-admins]")
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--admin", action="store_true")
+    mode.add_argument("--all-admins", action="store_true")
+    parser.add_argument("--username")
+    args = parser.parse_args()
+    if args.all_admins and args.username is not None:
+        parser.error("--username cannot be combined with --all-admins")
+    if os.geteuid() or not sys.stdin.isatty():
+        raise SystemExit("Run interactively as root")
     domain = config("installation")["domain"]
     if config("proxy.env")["OAUTH2_PROXY_EMAIL_DOMAINS"] != domain:
         raise SystemExit("Check Login domain")
@@ -74,12 +83,15 @@ def main():
         username=env["KC_BOOTSTRAP_ADMIN_USERNAME"], password=env["KC_BOOTSTRAP_ADMIN_PASSWORD"]
     ))["access_token"]
     realm = "admin/realms/30na/"
-    if sys.argv[1:]:
+    if args.admin or args.all_admins:
         client, = request(realm+"clients?clientId=realm-management", token)
         role = request(realm+"clients/"+client["id"]+"/roles/realm-admin",token)
-    if "--all-admins" in sys.argv:
+    if args.all_admins:
         return grant_all(realm, token, client, role)
-    name = input(f"Username (before @{domain}): ").strip().lower()
+    name = args.username
+    if name is None:
+        name = input(f"Username (before @{domain}): ")
+    name = name.strip().lower()
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,62}", name):
         raise SystemExit("Invalid name")
     email = name + "@" + domain
@@ -92,7 +104,7 @@ def main():
         emailVerified=True, firstName=name, lastName="30na",
         credentials=[dict(type="password",value=password,temporary=False)]), 201)
     print("Created", email)
-    if "--admin" in sys.argv:
+    if args.admin:
         path = realm+"users/"+uid+"/role-mappings/clients/"+client["id"]
         request(path, token, [role], 204)
         if not any(r["id"] == role["id"] for r in request(path, token)):
@@ -101,4 +113,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (UnicodeError, EOFError):
+        raise SystemExit("Terminal input error. Use --username NAME and a UTF-8 terminal.") from None
