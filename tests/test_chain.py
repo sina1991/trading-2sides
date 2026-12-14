@@ -24,6 +24,8 @@ class ChainTests(unittest.TestCase):
         self.mt={(i,r):Demo(100*i+n,0) for i in (1,2,3) for r,n in (("prop",1),("personal",2))}
         for (i,r),mt in self.mt.items():
             mt.a.server="MetaQuotes-Demo"
+            mt.a.margin_free=mt.a.balance
+            mt.order_calc_margin=lambda kind,symbol,volume,price: volume*price
             mt.a.balance=6000 if r=="prop" else 2000
         self.calls=[]
         def call(i,r,c,op,p):
@@ -262,3 +264,17 @@ class ChainTests(unittest.TestCase):
         self.lab.step(1,lambda:{"strategy":"bad"})
         self.assertEqual(self.lab.load(1)["status"],"review")
         self.assertFalse(any(m.sent for m in self.mt.values()))
+
+    def test_margin_rejection_before_arming(self):
+        from types import SimpleNamespace
+        personal=self.mt[1,"personal"]
+        personal.a.margin_free=191.75
+        personal.order_check=lambda req: SimpleNamespace(retcode=10019)
+        self.lab.start_auto(1)
+        s=self.lab.load(1)
+        self.assertEqual((s["status"],s["count"]),("setup",0))
+        rows=s["margin_report"]["rows"]
+        self.assertEqual(len(rows),4)
+        self.assertEqual(rows[-1]["retcode"],10019)
+        self.assertEqual(rows[-1]["deficit"],8.25)
+        self.assertFalse(any(mt.sent for mt in self.mt.values()))

@@ -112,9 +112,37 @@ class Chain(Direct):
         require(all(x["state"] == "spec" for x in specs) and specs[0]["day"] == specs[1]["day"])
         return specs[0]
 
+    def check_margin(self, i, start=False):
+        with self.lock[i]:
+            s = self.load(i)
+            require(s["status"] in (("setup",) if start else ("setup","review")))
+            require(all(r in s["accounts"] for r in ROLES))
+            rows = []
+            try:
+                spec = self.market(i,s)
+                cfg = phase_policy.settings(i,spec["loss"])
+                for role in ROLES:
+                    require(self.check(i,s,role))
+                    for side in ("BUY","SELL"):
+                        intent = dict(cfg[role], side=side, role=role, id="margin-check",
+                                      measure_margin=True)
+                        if role == "prop":
+                            intent["tp"] = round(s["quotes"][role]["balance"] *
+                                                 phase_policy.TARGET_PERCENT[i]/100,2)
+                        result = self.transport(i,role,s["accounts"][role],"check",intent)
+                        rows.append(dict(role=role, side=side, volume=intent["volume"], **result))
+            except Exception:
+                rows.append(dict(role="MT5",side="—",state="unknown"))
+            ok = len(rows)==4 and all(x["state"]=="ready" for x in rows)
+            s["margin_report"] = dict(checked=self.clock(), rows=rows, ok=ok)
+            self.save(i,s,"margin check ready" if ok else "margin check blocked")
+            return ok
+
     def start_auto(self, i):
         with self.lock[i]:
             s = self.load(i)
+            if not self.check_margin(i, start=True):
+                return
             spec = self.market(i, s)
             cfg = phase_policy.settings(i, spec["loss"])
             self.start(i, cfg, spec["day"])

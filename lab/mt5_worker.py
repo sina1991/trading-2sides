@@ -145,6 +145,12 @@ def prepare(mt, p, closing=None, *, report=None, demo=False):
     else:
         req["position"] = closing.ticket
     report.update(stage="ORDER_CHECK", sl=req.get("sl"), tp=req.get("tp"))
+    if demo and closing is None and p.get("measure_margin"):
+        free = mt.account_info().margin_free
+        needed = mt.order_calc_margin(kind, symbol, p["volume"], entry)
+        if needed is not None and math.isfinite(needed) and needed >= 0 and math.isfinite(free):
+            report.update(required=round(needed,2), free=round(free,2),
+                          deficit=round(max(0,needed-free),2))
     checked = mt.order_check(req)
     if checked is not None:
         report["retcode"] = int(checked.retcode)
@@ -384,10 +390,10 @@ def execute(mt, c, op, p):
     except ValueError:
         if c.get("chain_demo") and op == "check":
             return dict(state="blocked", stage=report.get("stage","UNKNOWN"),
-                        retcode=report.get("retcode"))
+                        retcode=report.get("retcode"), **{k:report[k] for k in ("free","required","deficit") if k in report})
         raise
     if op == "check":
-        return dict(state="ready")
+        return dict(state="ready", **{k:report[k] for k in ("free","required","deficit","retcode") if k in report})
     account(mt, c)
     if close:
         check(position(mt, p).ticket == pos.ticket)
