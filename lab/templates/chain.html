@@ -10,7 +10,7 @@
 {% if s.target %}<p>بالانس شروع {{s.base}} · هدف {{s.target}} · TP موردنیاز بعدی {{s.required_tp}} USD · خالص پروژه با هزینه و سهم پرداختی فرضی {{s.project_net}} USD</p>{% endif %}
 <table><thead><tr><th>جفت</th><th>نتیجه</th><th>روز</th><th>پراپ USD</th><th>شخصی USD</th></tr></thead><tbody>
 {% for n in range(1,6) %}{% set row=s.chain_rows[n-1] if s.chain_rows|length>=n else none %}
-<tr><td>{{n}}</td><td>{{'پراپ بسته شد؛ شخصی ارسال نشد' if row and row.incomplete else 'استاپ' if row and row.result=='L' else 'هدف سود' if row else 'باز / در حال اجرا' if s.status=='paired' and s.count==n else 'بررسی نامشخص' if s.status=='review' and s.count==n else 'در انتظار'}}</td><td>{{row.day if row else '—'}}</td><td>{{row.prop_net if row else '—'}}</td><td>{{row.personal_net if row else '—'}}</td></tr>
+<tr><td>{{n}}</td><td>{{'اختلاف بالانس ثبت‌شده؛ شخصی ارسال نشد' if row and row.operator_adjustment else 'پراپ بسته شد؛ شخصی ارسال نشد' if row and row.incomplete else 'استاپ' if row and row.result=='L' else 'هدف سود' if row else 'باز / در حال اجرا' if s.status=='paired' and s.count==n else 'بررسی نامشخص' if s.status=='review' and s.count==n else 'در انتظار'}}</td><td>{{row.day if row else '—'}}</td><td>{{row.prop_net if row else '—'}}</td><td>{{row.personal_net if row else '—'}}</td></tr>
 {% endfor %}</tbody></table>
 {% if s.preflights %}{% for role,result in s.preflights.items() %}<p><bdi>{{role}} · {{result.state}} {{ "مارجین ناکافی" if result.retcode==10019 }} · {{result.stage|default('—')}} · retcode {{result.retcode|default('—')}}</bdi></p>{% endfor %}{% endif %}
 {% if s.inspection %}<p>بررسی {{s.inspection.checked|utc}} · {{'هر دو حساب خالی‌اند' if s.inspection.empty else 'خالی بودن حساب‌ها تأیید نشد'}}</p>
@@ -18,8 +18,8 @@
 {% if current and s.status=='review' %}
 <form method=post>{{hidden('chain_inspect')}}<button name=confirm value=demo>بررسی واقعی هر دو حساب</button></form>
 {% if s.inspection and s.inspection.empty and not s.pair and s.closed and ((s.closed[-1].incomplete and s.resume_reconciled) or s.resume_restart) %}
-{% if s.resume_restart %}<p>دفتر زنجیره حفظ شده است. ادامه پس از تطبیق دوبارهٔ موجودی هر دو سمت، ورود خودکار را مجاز می‌کند.</p>{% else %}<p>نتیجهٔ پراپ از تاریخچه تأیید و در شمارندهٔ زنجیره و باخت روزانه ثبت شد. حساب شخصی وارد نشده است.</p>{% endif %}
-<form method=post>{{hidden('chain_resume')}}<button name=confirm value=demo>ادامهٔ زنجیره با حفظ نتیجهٔ ثبت‌شده</button></form>
+{% if s.resume_restart %}<p>دفتر زنجیره حفظ شده است. ادامه پس از تطبیق دوبارهٔ موجودی هر دو سمت، ورود خودکار را مجاز می‌کند.</p>{% elif s.closed[-1].operator_adjustment %}<p>کاهش بالانس با مبلغ حد ضرر ثبت‌شده برابر بود و خودکار در دفتر منظور شد. علت خروج از تاریخچه تأیید نشده است.</p>{% else %}<p>نتیجهٔ پراپ از تاریخچه تأیید و در شمارندهٔ زنجیره و باخت روزانه ثبت شد. حساب شخصی وارد نشده است.</p>{% endif %}
+<form method=post>{{hidden('chain_resume')}}<button name=confirm value=demo>شروع زنجیره با حفظ نتیجهٔ ثبت‌شده</button></form>
 {% endif %}
 {% if s.inspection and s.inspection.empty and not s.pair and not s.closed %}
 <form method=post>{{hidden('chain_release')}}<label><input required type=checkbox name=confirm value=demo>بازگشت به آماده‌سازی پس از بررسی دوبارهٔ حساب‌ها</label><button>رفع توقف پیش از ورود</button></form>
@@ -57,10 +57,6 @@
 {% if x.closed_at and y.closed_at %}<p>فاصلهٔ خروج {{y.closed_at-x.closed_at}} ms</p>{% endif %}
 </article>{% endif %}
 {% if s.recovery_error=='ORDER_HISTORY_MISSING' %}<p>تاریخچهٔ شمارهٔ سفارش هنوز در دسترس نیست. بررسی خودکار تکرار می‌شود. از ثبت دوبارهٔ سفارش خودداری کنید.</p>{% endif %}
-{% if s.target_reference %}<p>سرمایهٔ مرجع پراپ {{s.target_reference}} USD · هدف ثابت {{s.reference_target}} USD</p>{% endif %}
-{% if current and s.status in ('setup','review') and s.accounts.get('prop') %}
-<form method=post>{{hidden('target_reference')}}<label>سرمایهٔ مرجع پراپ (USD)<input required type=number min=0.01 step=0.01 name=amount value="{{s.target_reference|default('')}}"></label><button>ثبت مبنای هدف</button></form>
-{% endif %}
 {% if s.recovery_error and s.history_probe %}
 {% for method, result in s.history_probe.items() %}<p><bdi>{{method}} · {{result.count if result.count is not none else 'MT5 error'}} {{result.code|default('')}}</bdi></p>{% endfor %}
 {% endif %}

@@ -453,6 +453,7 @@ class ChainTests(unittest.TestCase):
     def test_missing_history_no_reset(self):
         mt = self.stopped_before_confirmation()
         mt.history_deals_get = lambda *args, **kwargs: ()
+        mt.a.balance += 1
         self.lab.reconcile(1,release=True)
         s=self.lab.load(1)
         self.assertEqual(s["recovery_error"],"ORDER_HISTORY_MISSING")
@@ -492,12 +493,16 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(len(mt.sent),1)
         self.assertFalse(self.mt[1,"personal"].sent)
 
-    def test_explicit_target_keeps_review_ledger(self):
-        from decimal import Decimal
+    def test_automatic_debit_recovery_and_explicit_start(self):
         mt = self.stopped_before_confirmation()
-        original = self.lab.load(1)
-        self.lab.set_target_reference(1, Decimal("6000.00"))
+        mt.history_deals_get = lambda *args, **kwargs: ()
+        self.lab.reconcile(1)
+        self.lab.reconcile(1)
         s = self.lab.load(1)
-        self.assertEqual((s["target"], s["base"], s["pair"], s["count"], s["status"]),
-                         (6480, original["base"], original["pair"], 1, "review"))
+        self.assertEqual((s["status"], s["count"], s["losses"], s["pnl"]), ("review", 1, 1, -120))
+        self.assertTrue(s["closed"][0]["operator_adjustment"])
+        self.assertEqual(len(s["closed"]), 1)
+        self.lab.resume_reconciled(1)
+        self.assertEqual(self.lab.load(1)["status"], "armed")
         self.assertEqual(len(mt.sent), 1)
+        self.assertFalse(self.mt[1,"personal"].sent)

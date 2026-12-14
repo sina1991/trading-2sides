@@ -76,16 +76,12 @@ class Chain(Direct):
                         s["binding_error"] = dict(role=role, code=probe_error(exc))
                         self.save(i,s,"demo binding not verified")
                         return
-            old_login = s["accounts"].get(role, {}).get("login")
             super().register(i, role, login, server, password)
             self.preparation_due[i] = 0
             s = self.load(i)
             if s.get("binding_error",{}).get("role") == role:
                 s.pop("binding_error",None)
             s.pop("margin_report",None)
-            if role == "prop" and login != old_login:
-                s.pop("target_reference", None)
-                s.pop("reference_target", None)
             self.save(i,s)
 
     def bind(self, i, role, s, credentials):
@@ -118,22 +114,44 @@ class Chain(Direct):
             self.save(i,s,r+" preflight "+result["state"])
         return result
 
-    def set_target_reference(self, i, amount):
-        from decimal import Decimal, ROUND_HALF_UP
-        with self.lock[i]:
-            s = self.load(i)
-            require(s["status"] in ("setup", "review") and "prop" in s["accounts"])
-            require(amount.is_finite() and Decimal("0.01") <= amount <= Decimal("1000000000"))
-            require(amount == amount.quantize(Decimal("0.01")))
-            target = (amount * (100 + phase_policy.TARGET_PERCENT[i]) / 100).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP)
-            s["target_reference"] = float(amount)
-            s["reference_target"] = float(target)
-            if s.get("target"):
-                s["target"] = float(target)
-            s.pop("margin_report", None)
-            self.preparation_due[i] = 0
-            self.save(i, s, "prop target reference set explicitly")
+    def unresolved_debit(self, s):
+        """Return the observed debit eligible for explicit operator accounting."""
+        pair = s.get("pair", {})
+        prop = pair.get("prop", {})
+        ack = prop.get("open", {})
+        if (s["status"] != "review" or s.get("recovery_error") != "ORDER_HISTORY_MISSING"
+                or s.get("inspection", {}).get("empty") is not True
+                or set(pair) != {"prop"} or "close" in prop
+                or prop.get("result") != "unconfirmed" or ack.get("code") != 10009
+                or not 1 <= s["count"] <= 5 or s["count"] != len(s.get("closed", [])) + 1):
+            return None
+        intent = prop["intent"]
+        if (not ack.get("order_id") or ack.get("volume") != intent["volume"]
+                or abs(intent["balance"] - s["base"] - s["pnl"]) >= .005):
+            return None
+        q = s["quotes"]
+        if not all(q.get(role, {}).get("connected") for role in ROLES):
+            return None
+        if abs(q["personal"]["balance"] - s["personal_base"] - s["personal_pnl"]) >= .005:
+            return None
+        debit = round(intent["balance"] - q["prop"]["balance"], 2)
+        return debit if 0 < debit < float("inf") else None
+
+    def record_unresolved_debit(self, s):
+        debit = self.unresolved_debit(s)
+        if debit is None or abs(debit - s["pair"]["prop"]["intent"]["sl"]) >= .005:
+            return False
+        pair = s["pair"]
+        pair["prop"].update(net=-debit, result="balance_adjustment")
+        pair.update(personal=dict(net=0, result="not_sent"), day=s["day"],
+                    incomplete=True, operator_adjustment=True)
+        s.setdefault("closed", []).append(pair)
+        s.update(pair={}, pnl=round(s["quotes"]["prop"]["balance"] - s["base"], 2),
+                 day_pnl=round(s["day_pnl"] - debit, 2), losses=s["losses"] + 1,
+                 reason="balance debit matches planned SL; exit history unavailable",
+                 resume_reconciled=True)
+        s.pop("recovery_error", None)
+        return True
 
     def reconcile(self, i, release=False):
         with self.lock[i]:
@@ -200,6 +218,8 @@ class Chain(Direct):
                     ("prop check","personal check") and s["count"] == 1):
                 s["count"] = 0
             s["inspection"] = dict(accounts=rows,empty=empty,checked=self.clock())
+            if self.record_unresolved_debit(s):
+                self.save(i, s, "matched debit recorded without exit history")
             if release and previous and empty and not s.get("resume_reconciled") and not s.get("resume_restart"):
                 if not s.get("pair") and not s.get("closed"):
                     s.update(status="setup",reason="",count=0,last=0)
@@ -300,8 +320,7 @@ class Chain(Direct):
                         intent = dict(cfg[role], side=side, role=role, id="margin-check",
                                       measure_margin=True)
                         if role == "prop":
-                            intent["tp"] = round(s.get("reference_target", q["balance"] * (1 + phase_policy.TARGET_PERCENT[i]/100)) - q["balance"], 2)
-                            require(intent["tp"] > 0)
+                            intent["tp"] = round(q["balance"] * phase_policy.TARGET_PERCENT[i]/100, 2)
                         result = self.transport(i,role,c,"check",intent)
                         rows.append(dict(role=role, side=side, volume=intent["volume"], **result))
                 except Exception as exc:
@@ -345,7 +364,7 @@ class Chain(Direct):
             q = data["quotes"].get("prop",{})
             if q.get("connected"):
                 base = q["balance"]
-                goal = data.get("reference_target", round(base*(1+phase_policy.TARGET_PERCENT[i]/100),2))
+                goal = round(base*(1+phase_policy.TARGET_PERCENT[i]/100),2)
                 data["preview"] = dict(balance=base,goal=goal,tp=round(goal-base,2))
             data["preparing"] = len(data["accounts"]) == 2 and (self.preparation_due.get(i)==0 or (i==1 and i not in self.preparation_due))
             if i not in self.preparation_due:
@@ -354,7 +373,8 @@ class Chain(Direct):
         data["chain_rows"] = [
             dict(number=n+1, result="L" if pair["prop"]["net"] < 0 else "W",
                  prop_net=pair["prop"]["net"], personal_net=pair["personal"]["net"],
-                 day=pair.get("day", "—"), incomplete=pair.get("incomplete",False))
+                 day=pair.get("day", "—"), incomplete=pair.get("incomplete",False),
+                 operator_adjustment=pair.get("operator_adjustment",False))
             for n,pair in enumerate(closed)]
         data["path"] = "".join(row["result"] for row in data["chain_rows"])
         data["next_position"] = min(data["count"]+1, 5)
@@ -416,7 +436,6 @@ class Chain(Direct):
             s = self.load(i)
             require(self.refresh(i, s))
             require(0 < float(settings["prop"]["sl"]) <= round(s["quotes"]["prop"]["balance"] * .02,2))
-            require(s.get("reference_target", float("inf")) > s["quotes"]["prop"]["balance"])
             super().start(i, settings, day)
 
 

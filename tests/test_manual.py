@@ -311,6 +311,7 @@ class ManualTests(unittest.TestCase):
     def test_restart_in_flight(self):
         self.start()
         for state in ("sending", "closing"):
+            self.wait_poll(self.lab)
             s = self.lab.load(1)
             s["trial"]["state"] = state
             self.lab.save(1, s)
