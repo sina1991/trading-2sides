@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from types import SimpleNamespace as NS
 from cryptography.fernet import Fernet
 from lab.app import create
@@ -170,7 +171,12 @@ class DirectTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "test.sqlite"
         self.key = Fernet.generate_key()
-        self.now = int(time.time() // 60) * 60 - 5
+        # One simulated clock for M1, fake ticks and the worker deadline.
+        # A wall-clock minute rollover must not expire a simulated request.
+        self.now = 595
+        clock = patch("time.time", side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.p = Terminal(11, 0)
         self.r = Terminal(22, 2)
         self.secret = secrets.token_urlsafe(34)
@@ -222,6 +228,19 @@ class DirectTests(unittest.TestCase):
         self.p.exit(5, 600)
         self.assertEqual(self.step(), "passed")
         self.assertFalse(self.lab.public(2)["accounts"])
+
+    def test_expired_at_worker_boundary(self):
+        self.start()
+        send = self.lab.transport
+
+        def delayed(i, role, credentials, op, params):
+            if role == "prop" and op == "open":
+                self.now = params["deadline"]
+            return send(i, role, credentials, op, params)
+
+        self.lab.transport = delayed
+        self.assertEqual(self.step("bear"), "review")
+        self.assertFalse(self.p.sent or self.r.sent)
 
     def test_follow_without_personal_levels(self):
         clean = dict(CFG, personal=dict(symbol="XAUUSD", volume=0.1, deviation=7))
