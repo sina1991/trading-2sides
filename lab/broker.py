@@ -25,7 +25,7 @@ def call(i, role, c, op, p):
         with os.fdopen(os.memfd_create("probe"), "w+b") as output:
             result = subprocess.run(
                 cmd[:-1] + ["mt5_worker.py"],
-                input=json.dumps([path, c, op, p]).encode(),
+                input=json.dumps([path, c, op, p]).encode() + b"\n",
                 cwd=Path(__file__).parent, stdout=output,
                 stderr=subprocess.DEVNULL, timeout=50, check=True,
             )
@@ -33,7 +33,7 @@ def call(i, role, c, op, p):
             return json.loads(output.read(8192))
     result = subprocess.run(
         cmd[:-1] + ["mt5_worker.py"],
-        input=json.dumps([path, c, op, p]).encode(),
+        input=json.dumps([path, c, op, p]).encode() + b"\n",
         cwd=Path(__file__).parent,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -56,7 +56,8 @@ def probe_error(exc):
     if isinstance(exc, subprocess.TimeoutExpired):
         return "WINE_TIMEOUT"
     if isinstance(exc, subprocess.CalledProcessError):
-        return {2: "WORKER_VALIDATION", 3: "MODULE_IMPORT"}.get(exc.returncode, "WORKER_EXIT")
+        return {2: "WORKER_VALIDATION", 3: "MODULE_IMPORT", 4: "WORKER_INPUT",
+                5: "WORKER_OUTPUT", 6: "MT5_CALL"}.get(exc.returncode, f"WORKER_EXIT {exc.returncode}")
     if isinstance(exc, KeyError):
         return "SLOT_CONFIG"
     if isinstance(exc, OSError):

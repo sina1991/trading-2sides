@@ -9,6 +9,15 @@ from scripts import register_login as gateway
 
 
 class Gateway(unittest.TestCase):
+    @patch.dict("os.environ", {"LAB_ALL_SSO_DOMAIN": "trade.30na.top"})
+    def test_shared_domain(self):
+        for email, expected in [("u@trade.30na.top",200), ("v@trade.30na.top",200),
+                                ("a@trade.30na.top.other",403), ("",403)]:
+            r = self.client.get(PREFIX + "/phase/1", headers={"X-Lab-Email":email}, base_url=self.base)
+            self.assertEqual(r.status_code,expected)
+        local = create(self.lab, "abc").test_client()
+        self.assertEqual(local.get("/",headers={"X-Lab-Email":"u@trade.30na.top"}, base_url=self.base).status_code,401)
+
     def setUp(self):
         self.lab = Mock()
         self.lab.public.side_effect = lambda i: initial()

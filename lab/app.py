@@ -60,6 +60,11 @@ def create(lab, token, operator=None):
                 allowed = bool(uuid and operator[5:] == uuid.lower())
             else:
                 allowed = bool(email and email == operator.lower())
+            shared = os.environ.get("LAB_ALL_SSO_DOMAIN", "").lower()
+            if shared and re.fullmatch(r"[a-z0-9.-]+", shared):
+                allowed = allowed or bool(re.fullmatch(
+                    r"[a-z0-9._+%-]+@" + re.escape(shared), email.lower()
+                ))
             if not allowed:
                 if not email and not subject:
                     reason = "SSO_HEADERS_MISSING"

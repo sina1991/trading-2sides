@@ -285,8 +285,16 @@ if __name__ == "__main__":
     except Exception:
         sys.exit(3)
     try:
-        print(json.dumps(run(mt, *json.load(sys.stdin)), allow_nan=False))
+        request = json.loads(sys.stdin.buffer.readline(32768))
+    except Exception:
+        sys.exit(4)
+    try:
+        response = run(mt, *request)
     except ValueError:
         sys.exit(2)
     except Exception:
-        sys.exit(1)
+        sys.exit(6)
+    try:
+        print(json.dumps(response, allow_nan=False), flush=True)
+    except Exception:
+        sys.exit(5)
