@@ -4,7 +4,7 @@ import json, math, os, subprocess, threading, time
 from pathlib import Path
 from .engine import Lab, ROLES, OPPOSITE, require
 from . import feeds
-from .immediate import FeedPending
+from .immediate import FeedPending, FeedRejected
 from .phase_policy import PERSONAL_GUARD_MARGIN
 from http.client import HTTPException
 
@@ -445,6 +445,9 @@ class Direct(Lab):
                         return
                     try:
                         chart = self.entry_chart(s, source)
+                    except FeedRejected as exc:
+                        self.halt(i, s, "review: HPR · " + str(exc))
+                        return
                     except (FeedPending, OSError, HTTPException) as exc:
                         if not (self.retry_feed or getattr(self, "chain", False)):
                             raise
@@ -455,7 +458,13 @@ class Direct(Lab):
                         self.save(i, s, "feed waiting " + code if code != wait.get("code") else None)
                         return
                     strategy = s.get("entry_strategy", "immediate")
-                    hit = feeds.signal(chart, self.clock(), strategy)
+                    try:
+                        hit = feeds.signal(chart, self.clock(), strategy)
+                    except (KeyError, TypeError, ValueError):
+                        if not self.retry_feed:
+                            raise
+                        self.halt(i, s, "review: HPR · SIGNAL_CONTRACT")
+                        return
                     if hit and strategy == "spike":
                         # enter() accepts the personal side. The prop follows the spike.
                         hit = (hit[0], OPPOSITE[hit[1]])
