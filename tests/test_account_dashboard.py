@@ -436,3 +436,25 @@ class WorkerDiagnosticTests(unittest.TestCase):
              patch("lab.mt5_worker.time.monotonic", side_effect=[0, 5]):
             with self.assertRaisesRegex(ValidationError, "TICK_TIME"):
                 quote(mt, "XAUUSD", {}, False, 0)
+
+    def test_acknowledged_order_recovers_exact_closed_trade_without_sending(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from lab.mt5_worker import execute, MAGIC
+
+        mt = Mock(ORDER_TYPE_BUY=0, DEAL_ENTRY_IN=0, DEAL_ENTRY_OUT=1, DEAL_REASON_TP=5,
+                  DEAL_REASON_SL=4)
+        entry = SimpleNamespace(ticket=123, order=456, magic=MAGIC, entry=0,
+                                symbol="XAUUSD", volume=0.8, type=0, position_id=789,
+                                price=3682.94, time_msc=1000, profit=0, commission=-3, swap=0, fee=0)
+        exit_deal = SimpleNamespace(ticket=124, order=457, magic=MAGIC, entry=1,
+                                    symbol="XAUUSD", volume=0.8, type=1, position_id=789, reason=5,
+                                    price=3688.94, time_msc=2000, profit=480, commission=-3, swap=0, fee=0)
+        mt.positions_get.return_value = mt.orders_get.return_value = ()
+        mt.history_deals_get.side_effect = [(entry,), (entry, exit_deal)]
+        intent = dict(order_id=456, deal=123, symbol="XAUUSD", volume=0.8, side="BUY", role="prop")
+        with patch("lab.mt5_worker.account"):
+            result = execute(mt, {"diagnostics": True}, "recover_acknowledged", intent)
+        self.assertEqual((result["state"], result["position"], result["net"]), ("closed", 789, 474))
+        self.assertEqual((result["order_id"], result["deal"]), (456, 123))
+        mt.order_send.assert_not_called()

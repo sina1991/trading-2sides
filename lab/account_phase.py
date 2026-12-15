@@ -176,10 +176,12 @@ class AccountPhase(Direct):
                 try:
                     record = state["pair"].get(role, {})
                     receipt = record.get("receipt")
-                    if receipt is None and record.get("open", {}).get("position"):
-                        receipt = dict(record["intent"], **record["open"])
+                    acknowledged = record.get("open", {})
                     if receipt:
                         evidence[role] = self.transport(PHASE, role, account, "status", receipt)
+                    elif acknowledged.get("order_id") and acknowledged.get("deal"):
+                        intent = dict(record["intent"], **acknowledged)
+                        evidence[role] = self.transport(PHASE, role, account, "recover_acknowledged", intent)
                     else:
                         evidence[role] = self.transport(PHASE, role, account, "exposure", {})
                 except Exception as exc:

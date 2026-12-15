@@ -318,7 +318,7 @@ def inspect_demo(mt, c):
         for x in positions])
 
 
-def recover_demo(mt, c, p):
+def recover_acknowledged(mt, c, p, *, observe_only=False):
     """Resolve an acknowledged entry from its exact deal, without submitting orders."""
     account(mt, c, probe=True)
     check(p["order_id"] > 0 and p["deal"] > 0)
@@ -344,7 +344,12 @@ def recover_demo(mt, c, p):
                 window = window or ()
                 deals = tuple(d for d in window if getattr(d, "order", None) == p["order_id"])
     if not deals:
-        return dict(state="waiting", diagnostic="ORDER_HISTORY_MISSING", history_probe=report)
+        evidence = dict(state="waiting", diagnostic="ORDER_HISTORY_MISSING", history_probe=report)
+        if observe_only:
+            positions, orders = mt.positions_get(), mt.orders_get()
+            if positions is not None and orders is not None:
+                evidence.update(positions=len(positions), orders=len(orders))
+        return evidence
     check(len(deals) == 1)
     d = deals[0]
     check(d.ticket == p["deal"] and d.order == p["order_id"]
@@ -353,12 +358,23 @@ def recover_demo(mt, c, p):
           and d.type == (mt.ORDER_TYPE_BUY if p["side"] == "BUY" else mt.ORDER_TYPE_SELL)
           and d.position_id > 0)
     receipt = dict(p, position=d.position_id)
+    if observe_only:
+        open_position = position(mt, receipt)
+        if open_position is not None:
+            account(mt, c, probe=True)
+            return dict(state="open", ticket=open_position.ticket, position=d.position_id,
+                        order_id=p["order_id"], deal=p["deal"], entry_price=open_position.price_open,
+                        stop_price=open_position.sl, target_price=open_position.tp,
+                        volume=open_position.volume, evidence="exact_entry_deal")
     observed = status(mt, dict(receipt, recover_ticket=d.ticket), history_window=window)
     account(mt, c, probe=True)
-    return dict(observed, position=d.position_id, evidence="exact_entry_deal", history_probe=report)
+    observed.update(position=d.position_id, evidence="exact_entry_deal", history_probe=report)
+    if observe_only:
+        observed.update(order_id=p["order_id"], deal=p["deal"], entry_price=d.price)
+    return observed
 
 
-def confirm_demo(mt, c, p, req, record, closing):
+def confirm_execution(mt, c, p, req, record, closing):
     start = time.monotonic()
     order = record["order_id"]
     reason = "response"
@@ -415,7 +431,7 @@ def confirm_demo(mt, c, p, req, record, closing):
                           and o.magic == MAGIC and o.symbol == x.symbol and o.type == x.type
                           and o.state == mt.ORDER_STATE_FILLED and o.volume_initial == x.volume)
                 reason = "history_delayed"
-                if attempt < 5:
+                if attempt < 5 or c.get("diagnostics"):
                     continue
                 reason = "position_order_mismatch"
                 check(x.identifier == x.ticket == order)
@@ -509,7 +525,9 @@ def configuration(mt, a, p, *, require_trade=False):
 
 def execute(mt, c, op, p):
     if c.get("chain_demo") and op == "recover":
-        return recover_demo(mt, c, p)
+        return recover_acknowledged(mt, c, p)
+    if c.get("diagnostics") and op == "recover_acknowledged":
+        return recover_acknowledged(mt, c, p, observe_only=True)
     if c.get("manual_demo") and op == "inspect":
         account(mt, c, probe=True)
         return inspect_demo(mt, c)
@@ -522,7 +540,7 @@ def execute(mt, c, op, p):
             if not a.trade_allowed or not a.trade_expert:
                 return dict(state="ACCOUNT_TRADING_DISABLED")
     else:
-        a = account(mt, c, probe=op in ("probe", "configuration") or (op == "spec" and c.get("chain_demo")))
+        a = account(mt, c, probe=op in ("probe", "configuration", "exposure") or (op == "spec" and c.get("chain_demo")))
     if c.get("manual_demo"):
         if c.get("chain_demo"):
             check(p["symbol"] == "XAUUSD")
@@ -638,8 +656,10 @@ def execute(mt, c, op, p):
                 else "unconfirmed"
             ),
         )
-    if c.get("manual_demo"):
-        return confirm_demo(mt, c, p, request, record, close)
+    if c.get("diagnostics") and not close:
+        record.update(stop_price=request.get("sl", 0), target_price=request.get("tp", 0))
+    if c.get("manual_demo") or c.get("diagnostics"):
+        return confirm_execution(mt, c, p, request, record, close)
     try:
         account(mt, c)
         if close:
