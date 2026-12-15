@@ -365,7 +365,7 @@
 
 ### [scripts/update-lab-phases.sh](../../scripts/update-lab-phases.sh)
 
-- [`restore`](../../scripts/update-lab-phases.sh#L95) · 95
+- [`restore`](../../scripts/update-lab-phases.sh#L105) · 105
 
 ### [scripts/upgrade-probe-wine.sh](../../scripts/upgrade-probe-wine.sh)
 

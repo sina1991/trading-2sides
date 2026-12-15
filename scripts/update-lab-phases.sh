@@ -52,7 +52,17 @@ try:
         if response.status!=200: raise SystemExit("Cannot verify phase one")
         if any(label in phase for label in ("توقف برای بررسی", "آماده‌سازی", "پاس شد", "پایان فاز", "اتمام موجودی شخصی")):
             csrf=re.search(r'name=csrf value="([^"]+)"',phase)
-            if not csrf: raise SystemExit("Missing form token")
+            # Older completed phases render no forms. The local operator
+            # session uses the same CSRF token across all phase pages.
+            for path in ("/", "/phase/2", "/phase/3"):
+                if csrf:
+                    break
+                session.request("GET",path,headers=headers)
+                fallback=session.getresponse()
+                body=fallback.read().decode()
+                if fallback.status==200:
+                    csrf=re.search(r'name=csrf value="([^"]+)"',body)
+            if not csrf: raise SystemExit("Missing form token on local operator pages")
             for role in ("prop","personal"):
                 print("Restoring phase 1 session",role,flush=True)
                 session.request("POST","/phase/1",urlencode(dict(action="test",role=role,
