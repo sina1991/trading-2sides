@@ -155,7 +155,10 @@ class Accounts:
                 credentials["terminal"] = terminal
             q = self.read_snapshot(credentials)
             if q.get("connected") is not True:
-                quote = dict(state="offline", diagnostic=q.get("failure", "INVALID_RESPONSE"))
+                diagnostic = q.get("failure", "INVALID_RESPONSE")
+                if diagnostic == "INIT" and type(q.get("code")) is int:
+                    diagnostic = f"INIT ({q['code']})"
+                quote = dict(state="offline", diagnostic=diagnostic)
             elif str(q.get("login")) != login or q.get("server") != server:
                 quote = dict(state="offline", diagnostic="IDENTITY_MISMATCH")
             else:

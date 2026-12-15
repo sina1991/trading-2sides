@@ -106,3 +106,10 @@ class AccountDashboardTests(unittest.TestCase):
         linked.symlink_to(terminal.parent, target_is_directory=True)
         reader = SnapshotReader([], [], prefix)
         self.assertEqual(list(reader.paths.values()), [r"C:\Accounts\Slot01\terminal64.exe"])
+
+    def test_mt5_init_error_includes_numeric_code(self):
+        accounts = Accounts(self.database, Fernet.generate_key(),
+                            lambda _: {"failure": "INIT", "code": -10003})
+        accounts.register("1234", "fixture-secret", "MetaQuotes-Demo")
+        accounts.poll()
+        self.assertEqual(accounts.public()[0]["diagnostic"], "INIT (-10003)")
