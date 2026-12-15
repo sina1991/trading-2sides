@@ -394,3 +394,19 @@ class WorkerDiagnosticTests(unittest.TestCase):
         self.assertEqual(prices[:2], (3680.18, 3687.68))
         self.assertAlmostEqual(prices[2], 120)
         self.assertAlmostEqual(prices[3], 480)
+
+    def test_check_reports_rejected_stage_without_sending_order(self):
+        from unittest.mock import Mock, patch
+        from lab.mt5_worker import execute
+
+        mt = Mock()
+
+        def reject(_mt, _payload, _position, *, report, demo):
+            report.update(stage="ORDER_CHECK", retcode=10019, free=131.0, required=155.0)
+            raise ValueError()
+
+        with patch("lab.mt5_worker.account"), patch("lab.mt5_worker.prepare", side_effect=reject):
+            report = execute(mt, {"diagnostics": True}, "check", {"role": "prop"})
+        self.assertEqual(report, dict(state="blocked", stage="ORDER_CHECK", retcode=10019,
+                                      free=131.0, required=155.0))
+        mt.order_send.assert_not_called()

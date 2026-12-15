@@ -6,7 +6,7 @@ from decimal import Decimal, ROUND_CEILING
 
 from . import immediate, phase_policy
 from .broker import Direct, probe_error
-from .engine import Lab, ROLES, initial, require
+from .engine import Lab, OPPOSITE, ROLES, initial, require
 
 PHASE = 1
 LOCKED = {"armed", "prop_pending", "personal_pending", "paired", "review", "day_limit"}
@@ -172,6 +172,26 @@ class AccountPhase(Direct):
                     evidence[role] = {"state": probe_error(exc)}
             state["recovery"] = evidence
             self.save(PHASE, state, "broker evidence refreshed without submitting orders")
+
+    def inspect_preflight(self):
+        """Recheck the stopped direct run without placing an order."""
+        with self.lock[PHASE]:
+            state = self.load(PHASE)
+            require(state["status"] == "review" and state.get("manual_entry") is not None
+                    and not state["pair"] and state["count"] == 0)
+            side = state["manual_entry"]["side"]
+            state["preflight"] = {}
+            for role in ROLES:
+                try:
+                    if not self.check(PHASE, state, role):
+                        result = dict(state="blocked", diagnostic="CONNECTION_UNVERIFIED")
+                    else:
+                        intent = self.intent(PHASE, state, role, side if role == "prop" else OPPOSITE[side])
+                        result = self.request(PHASE, state, role, "check", dict(intent, measure_margin=True))
+                except Exception as exc:
+                    result = dict(state="blocked", diagnostic=probe_error(exc))
+                state["preflight"][role] = result
+            self.save(PHASE, state, "order checks repeated without submitting orders")
 
     def archive(self):
         with self.lock[PHASE]:

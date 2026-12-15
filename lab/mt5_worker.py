@@ -209,7 +209,7 @@ def prepare(mt, p, closing=None, *, report=None, demo=False):
     else:
         req["position"] = closing.ticket
     report.update(stage="ORDER_CHECK", sl=req.get("sl"), tp=req.get("tp"))
-    if demo and closing is None and p.get("measure_margin"):
+    if closing is None and p.get("measure_margin"):
         free = mt.account_info().margin_free
         needed = mt.order_calc_margin(kind, symbol, p["volume"], entry)
         if needed is not None and math.isfinite(needed) and needed >= 0 and math.isfinite(free):
@@ -579,13 +579,21 @@ def execute(mt, c, op, p):
     report = {}
     try:
         request = prepare(mt, p, pos, report=report, demo=c.get("manual_demo") is True)
-    except ValueError:
+    except ValueError as exc:
+        if c.get("diagnostics") and op == "check":
+            details = ("stage", "retcode", "tick_age_seconds", "bid", "ask",
+                       "free", "required", "deficit", "sl", "tp", "trade_stops_level")
+            result = {key: report[key] for key in details if key in report}
+            if isinstance(exc, ValidationError):
+                result["diagnostic"] = str(exc)
+            return dict(result, state="blocked")
         if c.get("chain_demo") and op == "check":
             return dict(state="blocked", stage=report.get("stage","UNKNOWN"),
                         retcode=report.get("retcode"), **{k:report[k] for k in ("free","required","deficit") if k in report})
         raise
     if op == "check":
-        return dict(state="ready", **{k:report[k] for k in ("free","required","deficit","retcode") if k in report})
+        return dict(state="ready", **{k:report[k] for k in
+                                      ("free", "required", "deficit", "retcode", "sl", "tp") if k in report})
     account(mt, c)
     if close:
         check(position(mt, p).ticket == pos.ticket)

@@ -216,7 +216,7 @@ summary { cursor: pointer; }
 <p>پراپ <bdi>{{state.accounts.prop.number}}</bdi> · شخصی <bdi>{{state.accounts.personal.number}}</bdi></p>
 <p>هدف پراپ <bdi>{{state.target}}</bdi> · جفت‌های شروع‌شده <bdi>{{state.count}}</bdi></p>
 {% if state.stage %}<p>آخرین عملیات <bdi>{{state.stage}}</bdi></p>{% endif %}
-{% for title, record in [('جفت جاری', state.pair), ('جفت‌های بسته', state.closed), ('بررسی پس از توقف', state.recovery)] %}
+{% for title, record in [('نتیجهٔ بررسی سفارش', state.preflight), ('جفت جاری', state.pair), ('جفت‌های بسته', state.closed), ('بررسی پس از توقف', state.recovery)] %}
 {% if record %}<details><summary>{{title}}</summary><pre class="report-data" dir="ltr">{{record|tojson(indent=2)}}</pre></details>{% endif %}
 {% endfor %}
 </section>
@@ -224,6 +224,9 @@ summary { cursor: pointer; }
 <form method="post" class="review-actions">
 <input type="hidden" name="csrf" value="{{csrf}}">
 {% if state.status == 'review' %}
+{% if state.manual_entry and not state.pair and state.count == 0 %}
+<button name="action" value="inspect_preflight">بررسی مجدد سفارش‌ها بدون ارسال</button>
+{% endif %}
 <button name="action" value="inspect">بررسی وضعیت سفارش‌ها و پوزیشن‌ها</button>
 {% else %}
 <p>توقف، ارسال خودکار بعدی را متوقف می‌کند. مدیریت پوزیشن باز پس از توقف با اپراتور است.</p>

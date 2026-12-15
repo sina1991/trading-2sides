@@ -374,6 +374,8 @@ def create(accounts, token, origin, phase=None):
                     phase.stop(PHASE)
                 elif action == "inspect":
                     phase.inspect()
+                elif action == "inspect_preflight":
+                    phase.inspect_preflight()
                 elif action == "archive" and request.form.get("acknowledge") == "yes":
                     phase.archive()
                 else:

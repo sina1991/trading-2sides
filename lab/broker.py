@@ -259,11 +259,14 @@ class Direct(Lab):
 
     def enter(self, i, s, stamp, side):
         require(s["count"] < 5 and s["losses"] < 2)
-        s.update(last=stamp, pair={})
+        s.update(last=stamp, pair={}, preflight={})
         s.pop("rollback_reserved", None)
         for r in ROLES:
             p = self.intent(i, s, r, OPPOSITE[side] if r == "prop" else side)
-            require(self.request(i, s, r, "check", p)["state"] == "ready")
+            result = self.request(i, s, r, "check", dict(p, measure_margin=True))
+            s["preflight"][r] = result
+            self.save(i, s)
+            require(result["state"] == "ready")
         s["count"] += 1
         self.save(i, s, "preflights ready")
         for r in ROLES:
