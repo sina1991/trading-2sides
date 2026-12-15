@@ -149,7 +149,7 @@ def create(accounts, token, origin):
         response.headers.update({
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
-            "Referrer-Policy": "no-referrer",
+            "Referrer-Policy": "same-origin",
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; "
                                        "style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
         })

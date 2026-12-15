@@ -31,6 +31,8 @@ class AccountDashboardTests(unittest.TestCase):
         self.assertEqual(self.client.get(url).status_code, 401)
         page = self.client.get(url, **self.auth)
         self.assertIn(VERSION, page.text)
+        self.assertEqual(page.headers["Referrer-Policy"], "same-origin")
+        self.assertEqual(self.client.post(url, headers={"Origin": "null"}, **self.auth).status_code, 403)
         csrf = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
         data = dict(login="1234", password="fixture-secret", broker="MetaQuotes-Demo", csrf=csrf)
         self.assertEqual(self.client.post(url, data=data, **self.auth).status_code, 403)

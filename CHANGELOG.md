@@ -1,3 +1,7 @@
+# Account dashboard 0.1.1
+
+اصلاح سیاست Referrer برای ارسال فرم هم‌مبدأ و حفظ بررسی Origin و CSRF.
+
 # Unreleased · demo connection feedback
 
 رد شماره ناسازگار فاز ۱ پیش از ذخیره و نمایش علت شکست تست اتصال در کارت حساب.
