@@ -9,6 +9,7 @@ from pathlib import Path, PureWindowsPath
 import re
 import secrets
 import sqlite3
+from subprocess import TimeoutExpired
 import time
 from threading import Event, Lock
 
@@ -16,6 +17,7 @@ from cryptography.fernet import Fernet
 from flask import Flask, abort, g, jsonify, redirect, render_template, request, Response, url_for
 from werkzeug.serving import make_server
 
+from .account_permissions import enable_demo
 from .account_phase import AccountPhase, PHASE
 from .phase_policy import form_defaults, trading_session
 from .broker import ProbeFailure, probe_error, run_snapshot
@@ -128,6 +130,22 @@ class Accounts:
             if not eligible_only or quote["state"] == "connected":
                 result.append(dict(id=account_id, login=login, broker=server, **quote))
         return result
+
+    def enable_demo_trading(self, account_id):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("""
+                SELECT a.login, a.server, a.credential, t.terminal
+                FROM accounts AS a JOIN terminal_assignments AS t ON a.id=t.account_id
+                WHERE a.id=?
+            """, (account_id,)).fetchone()
+        if row is None:
+            raise RuntimeError("ACCOUNT_TERMINAL_NOT_CONFIGURED")
+        login, server, credential, terminal = row
+        with self.terminals.locks[terminal.casefold()]:
+            enable_demo(self.terminals.command, dict(
+                login=login, server=server, terminal=terminal,
+                password=self.vault.decrypt(credential).decode(),
+            ))
 
     def phase_accounts(self, ids):
         eligible = {entry["id"] for entry in self.public(eligible_only=True)}
@@ -330,6 +348,20 @@ def create(accounts, token, origin, phase=None):
         if not changed:
             abort(404)
         return redirect(url_for("dashboard"), 303)
+
+    @app.post(PREFIX + "/accounts/<int:account_id>/enable-demo")
+    def enable_demo_account(account_id):
+        if phase is None:
+            abort(404)
+        if phase.load(PHASE)["status"] != "setup":
+            return jsonify(error="PHASE_SETUP_REQUIRED"), 409
+        try:
+            accounts.enable_demo_trading(account_id)
+        except RuntimeError as exc:
+            return jsonify(error=str(exc)), 409
+        except (ProbeFailure, OSError, TimeoutExpired):
+            return jsonify(error="TERMINAL_PERMISSION_CHECK_FAILED"), 503
+        return jsonify(enabled=True)
 
     @app.get(PREFIX + "/eligible.json")
     def eligible():
