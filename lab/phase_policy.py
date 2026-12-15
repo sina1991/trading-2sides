@@ -10,6 +10,7 @@ TARGET_PERCENT = {1: 8, 2: 5, 3: 6}
 PREVIOUS_COST = {1: 50, 2: 110, 3: 177.5}
 PAYOUT_PERCENT = {1: 0, 2: 0, 3: 80}
 DEVIATION = 30
+TICK_OFFSET_MINUTES = 120
 PERSONAL_GUARD_MARGIN = 5.0
 TRADE_RISK_PERCENT = 2
 DAILY_RISK_PERCENT = 5
@@ -31,6 +32,7 @@ def trading_session(timestamp):
 
 def form_defaults(i):
     return dict(settings=settings(i, None), stop_distance=STOP_DISTANCE,
+                tick_offset_minutes=TICK_OFFSET_MINUTES,
                 target=TARGET_PERCENT[i], personal_ratio=PERSONAL_RATIO[i],
                 trade_risk=TRADE_RISK_PERCENT, daily_risk=DAILY_RISK_PERCENT,
                 opens=EUROPE_OPEN.strftime("%H:%M"), closes=US_CLOSE.strftime("%H:%M"))
