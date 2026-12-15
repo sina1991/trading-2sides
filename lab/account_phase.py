@@ -29,12 +29,13 @@ class AccountPhase(Direct):
             return set()
         return {entry["id"] for entry in state["accounts"].values()}
 
-    def preview(self, ids, settings, distance):
+    def preview(self, ids, settings, distance, manual=None):
         choices = self.registry.phase_accounts(ids)
         return {role: self.transport(PHASE, role, choices[role], "configuration", {
             "symbol": settings[role]["symbol"].strip(),
             "volume": settings[role]["volume"],
-            "stop_distance": distance if role == "prop" else None,
+            "stop_distance": distance if role == "prop" and manual is None else None,
+            "bracket": manual if role == "prop" else None,
         }) for role in ROLES}
 
     def start_selected(self, ids, settings, distance, target, manual=None):

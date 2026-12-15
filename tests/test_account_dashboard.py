@@ -366,3 +366,17 @@ class WorkerDiagnosticTests(unittest.TestCase):
         with patch("lab.mt5_worker.time.sleep") as wait:
             self.assertIs(configuration_tick(mt, "XAUUSD"), quote)
         self.assertEqual(wait.call_count, 2)
+
+    def test_direct_wrong_side_reports_current_quote_and_required_order(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from lab.mt5_worker import bracket_values, ValidationError
+
+        mt = Mock(ORDER_TYPE_BUY=0)
+        meta = SimpleNamespace(trade_tick_size=0.01)
+        for side, kind, expected in (("BUY", 0, "SL < Ask < TP"), ("SELL", 1, "TP < Bid < SL")):
+            bracket = dict(side=side, stop=3001 if kind == 0 else 2999,
+                           take=3002 if kind == 0 else 2998)
+            with self.assertRaisesRegex(ValidationError, expected):
+                bracket_values(mt, dict(bracket=bracket), 3000, kind, meta)
+        mt.order_calc_profit.assert_not_called()

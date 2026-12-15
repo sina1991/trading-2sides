@@ -356,14 +356,16 @@ def create(accounts, token, origin, phase=None):
                                        for key in ("symbol", "volume", "deviation")}
                                 for role in ("prop", "personal")}
                     ids = tuple(int(request.form[f"{role}_account"]) for role in ("prop", "personal"))
-                    if action == "preview":
-                        return page(quotes=phase.preview(ids, settings, request.form["stop_distance"]))
                     manual = None
-                    if action == "direct":
+                    if action == "direct" or (action == "preview" and all(
+                        request.form.get(key) for key in ("direct_side", "direct_tp", "direct_sl")
+                    )):
                         if not all(request.form.get(key) for key in ("direct_side", "direct_tp", "direct_sl")):
                             raise ValueError("جهت، TP و SL ورود مستقیم را وارد کنید")
-                        manual = dict(side=request.form["direct_side"], stop=request.form["direct_sl"],
-                                      take=request.form["direct_tp"])
+                        manual = dict(side=request.form["direct_side"], stop=float(request.form["direct_sl"]),
+                                      take=float(request.form["direct_tp"]))
+                    if action == "preview":
+                        return page(quotes=phase.preview(ids, settings, request.form["stop_distance"], manual))
                     phase.start_selected(ids, settings, request.form["stop_distance"], request.form["target_percent"],
                                          manual=manual)
                 elif action == "stop":

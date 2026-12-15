@@ -152,8 +152,10 @@ summary { cursor: pointer; }
     <p class="problem">حجم واردشده با بازه یا گام حجم بروکر سازگار نیست.</p>
     {% else %}
     <p>نماد <bdi>{{selected_symbol}}</bdi> · ارز حساب <bdi>{{quote.currency}}</bdi></p>
+    {% if quote.ask is defined %}<p dir="ltr">Bid {{quote.bid}} · Ask {{quote.ask}}</p>{% endif %}
+    {% if quote.bracket_error is defined %}<p class="problem"><bdi>{{quote.bracket_error}}</bdi></p>{% endif %}
     {% if quote.stop_cash is defined %}
-    <p>زیان اسمی برآوردی <bdi>{{'%.2f'|format(quote.stop_cash)}} {{quote.currency}}</bdi></p>
+    <p>زیان اسمی برآوردی{% if quote.direct %} ورود مستقیم{% endif %} <bdi>{{'%.2f'|format(quote.stop_cash)}} {{quote.currency}}</bdi></p>
     {% endif %}
     {% endif %}
     {% if quote.terminal_trading is defined %}
@@ -190,6 +192,7 @@ summary { cursor: pointer; }
 <label class="field">قیمت TP پراپ <input name="direct_tp" type="number" step="any" min="0.000001" value="{{values.get('direct_tp', '')}}"></label>
 <label class="field">قیمت SL پراپ <input name="direct_sl" type="number" step="any" min="0.000001" value="{{values.get('direct_sl', '')}}"></label>
 </div>
+<p class="help">TP و SL را به‌عنوان قیمت مطلق طلا وارد کن. برای BUY، حد ضرر زیر Ask و هدف بالای Ask است. برای SELL، هدف زیر Bid و حد ضرر بالای Bid است.</p>
 <p class="help">حساب شخصی پس از تأیید پراپ در جهت مخالف وارد می‌شود.</p>
 <div class="mode-action"><button name="action" value="direct" {% if not session.active %}disabled{% endif %}>شروع ورود مستقیم</button></div>
 </div>

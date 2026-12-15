@@ -110,7 +110,10 @@ def bracket_values(mt, p, entry, kind, meta):
         validate(math.isfinite(price) and price > 0 and meta.trade_tick_size > 0
                  and abs(price / meta.trade_tick_size - round(price / meta.trade_tick_size)) < 1e-7,
                  "BRACKET_PRICE_GRID")
-    validate(stop < entry < take if buy else take < entry < stop, "BRACKET_WRONG_SIDE")
+    reference = "Ask" if buy else "Bid"
+    required = "SL < Ask < TP" if buy else "TP < Bid < SL"
+    validate(stop < entry < take if buy else take < entry < stop,
+             f"BRACKET_WRONG_SIDE ({bracket['side']}; {reference}={entry}; SL={stop}; TP={take}; {required})")
     loss = mt.order_calc_profit(kind, p["symbol"], p["volume"], entry, stop)
     profit = mt.order_calc_profit(kind, p["symbol"], p["volume"], entry, take)
     validate(loss is not None and profit is not None
@@ -451,10 +454,16 @@ def configuration(mt, a, p, *, require_trade=False):
     if valid_volume and p.get("bracket") is not None:
         validate(mt.symbol_select(symbol, True), "SYMBOL_SELECT_FAILED")
         tick = configuration_tick(mt, symbol)
+        result.update(bid=tick.bid, ask=tick.ask, direct=True)
         buy = p["bracket"]["side"] == "BUY"
         kind = mt.ORDER_TYPE_BUY if buy else mt.ORDER_TYPE_SELL
-        result["stop_cash"], result["take_cash"] = bracket_values(
-            mt, dict(p, volume=volume), tick.ask if buy else tick.bid, kind, meta)
+        try:
+            result["stop_cash"], result["take_cash"] = bracket_values(
+                mt, dict(p, volume=volume), tick.ask if buy else tick.bid, kind, meta)
+        except ValidationError as exc:
+            if require_trade:
+                raise
+            result["bracket_error"] = str(exc)
     if valid_volume and p.get("stop_distance") is not None:
         distance = float(p["stop_distance"])
         validate(math.isfinite(distance) and distance > 0, "STOP_DISTANCE_INVALID")
@@ -464,7 +473,11 @@ def configuration(mt, a, p, *, require_trade=False):
         values = (mt.order_calc_profit(mt.ORDER_TYPE_BUY, symbol, volume, tick.ask, tick.ask - distance),
                   mt.order_calc_profit(mt.ORDER_TYPE_SELL, symbol, volume, tick.bid, tick.bid + distance))
         validate(all(value is not None and math.isfinite(value) and value < 0 for value in values), "STOP_ESTIMATE_UNAVAILABLE")
-        result["stop_cash"] = max(-value for value in values)
+        result.update(stop_cash=max(-value for value in values), bid=tick.bid, ask=tick.ask)
+    if "bid" not in result and mt.symbol_select(symbol, True):
+        tick = mt.symbol_info_tick(symbol)
+        if tick and math.isfinite(tick.ask) and 0 < tick.bid <= tick.ask:
+            result.update(bid=tick.bid, ask=tick.ask)
     return result
 
 
