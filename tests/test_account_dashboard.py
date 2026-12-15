@@ -248,6 +248,59 @@ class AccountPhaseTests(unittest.TestCase):
         self.assertEqual([(role, payload["side"]) for role, payload in self.open_payloads],
                          [("prop", "BUY"), ("personal", "SELL")])
 
+    def test_later_phases_keep_separate_reports_and_defaults(self):
+        for i, target in ((2, 5), (3, 6)):
+            self.engine.start_selected((1, 2), self.settings(120), 120, target, i=i)
+            self.assertEqual(self.engine.load(i)["target"], 6000 * (100 + target) / 100)
+            self.assertEqual(self.engine.load(1)["status"], "setup")
+            self.assertEqual(self.engine.reserved(), {1, 2})
+            with self.assertRaises(ValueError):
+                self.engine.start_selected((1, 2), self.settings(120), 120, 8)
+            self.engine.stop(i)
+            self.engine.archive(i)
+            [(run_id, status)] = self.engine.reports(i)
+            self.assertEqual(status, "review")
+            self.assertIsNone(self.engine.report(run_id))
+            self.assertEqual(self.engine.report(run_id, i=i)["target_percent"], target)
+        self.assertEqual(self.engine.reports(), [])
+
+    def test_phase_three_dashboard_starts_selected_strategy(self):
+        origin = "https://trade.example"
+        auth = {"auth": ("operator", "operator-token")}
+        client = create(self.accounts, "operator-token", origin, self.engine).test_client()
+        path = PREFIX + "/phase/3"
+        page = client.get(path, **auth).text
+        self.assertIn('value="0.27"', page)
+        csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
+        data = dict(csrf=csrf, action="start", confirm="yes", prop_account="1", personal_account="2",
+                    prop_symbol="XAUUSD.a", personal_symbol="XAUUSD.b",
+                    prop_volume="0.8", personal_volume="0.27", prop_deviation="30",
+                    personal_deviation="30", stop_distance="1.5", target_percent="6")
+        response = client.post(path, data=data, headers={"Origin": origin}, **auth)
+        self.assertEqual(response.status_code, 303)
+        self.assertTrue(response.location.endswith("/phase/3"))
+        self.assertEqual(self.engine.load(3)["status"], "armed")
+        self.assertEqual(self.engine.load(3)["target"], 6360)
+        self.assertEqual(self.engine.load(3)["entry_strategy"], "immediate")
+        self.assertEqual(self.engine.load(1)["status"], "setup")
+
+    def test_phase_two_resumes_after_daily_limit_and_resizes_after_loss(self):
+        self.engine.start_selected((1, 2), self.settings(120), 120, 5, i=2)
+        state = self.engine.load(2)
+        state.update(status="day_limit", day_pnl=-240, losses=2, count=2)
+        self.engine.save(2, state)
+        self.engine.step(2)
+        self.assertEqual(self.engine.load(2)["status"], "day_limit")
+        self.now += 86400
+        self.engine.step(2)
+        state = self.engine.load(2)
+        self.assertEqual((state["status"], state["day_pnl"], state["losses"], state["count"]),
+                         ("armed", 0, 0, 2))
+        state["quotes"]["prop"].update(balance=5880, equity=5880)
+        self.engine.size_entry(2, state)
+        self.assertEqual(state["settings"]["prop"]["volume"], 0.09)
+        self.assertEqual(state["settings"]["prop"]["sl"], 108)
+
     def test_select_accounts_block_excess_risk_and_reserve(self):
         with self.assertRaises(ValueError):
             self.engine.start_selected((1, 2), self.settings(121), 121, 8)

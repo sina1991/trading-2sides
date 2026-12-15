@@ -2,7 +2,7 @@
 <html lang="fa" dir="rtl">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Two Sides Trades · فاز ۱</title>
+<title>Two Sides Trades · فاز {{phase_number}}</title>
 <style>
 :root {
     color-scheme: dark;
@@ -91,7 +91,7 @@ summary { cursor: pointer; }
 <body>
 <main>
 <header class="page-header">
-    <div><a href="{{url_for('dashboard')}}">مدیریت حساب‌ها</a><h1>فاز ۱</h1></div>
+    <div><a href="{{url_for('dashboard')}}">مدیریت حساب‌ها</a><h1>فاز {{phase_number}}</h1></div>
     {% set status_labels = {'setup': 'آماده‌سازی', 'armed': 'آمادهٔ ورود', 'prop_pending': 'در انتظار پراپ', 'personal_pending': 'در انتظار حساب شخصی', 'paired': 'جفت فعال', 'review': 'نیاز به بررسی', 'ended': 'پایان‌یافته', 'passed': 'هدف محقق شد', 'exhausted': 'پایان سرمایه', 'day_limit': 'سقف روزانه'} %}
     <span class="status">{{status_labels.get(state.status, state.status)}}</span>
 </header>
@@ -105,7 +105,9 @@ summary { cursor: pointer; }
 {% if state.reason %}<p class="notice"><bdi>{{state.reason}}</bdi></p>{% endif %}
 {% if error %}<p class="notice error" role="alert">عملیات انجام نشد · <bdi>{{error}}</bdi></p>{% endif %}
 {% if state.status == "setup" %}
-{% if choices|length >= 2 %}
+{% if active_phase %}
+<p class="notice">برای شروع این فاز، اجرای <a href="{{url_for('phase_page', i=active_phase)}}">فاز {{active_phase}}</a> را بایگانی کنید.</p>
+{% elif choices|length >= 2 %}
 <form method="post" class="settings">
 <input type="hidden" name="csrf" value="{{csrf}}">
 <div class="section-heading">
@@ -182,7 +184,8 @@ summary { cursor: pointer; }
 </div>
 <div class="preview"><button name="action" value="preview">پیش‌نمایش نمادها و شرایط بروکر</button></div>
 <h2 id="execution-method">روش شروع</h2>
-<label class="consent"><input name="confirm" type="checkbox" value="yes"> ارسال خودکار سفارش به هر دو حساب انتخاب‌شده را برای یک جفت معامله تأیید می‌کنم.</label>
+<label class="consent"><input name="confirm" type="checkbox" value="yes"> ارسال سفارش به هر دو حساب انتخاب‌شده را تأیید می‌کنم.
+{% if phase_number > 1 %}اجرای خودکار حداکثر پنج جفت است. ورود مستقیم یک جفت است.{% else %}این اجرا حداکثر یک جفت معامله دارد.{% endif %}</label>
 <div class="cards" role="group" aria-labelledby="execution-method">
 <fieldset>
 <legend>اجرای خودکار</legend>
@@ -230,12 +233,15 @@ summary { cursor: pointer; }
 <p>تا بایگانی این اجرا، شروع دستی و خودکار اجرای دیگر در دسترس نیست.</p>
 <p>پراپ <bdi>{{state.accounts.prop.number}}</bdi> · شخصی <bdi>{{state.accounts.personal.number}}</bdi></p>
 <p>هدف پراپ <bdi>{{state.target}}</bdi> · جفت‌های شروع‌شده <bdi>{{state.count}}</bdi></p>
+{% if phase_number > 1 and state.status == "day_limit" %}
+<p class="notice">ورود جدید تا پنجرهٔ معاملاتی روز بعد متوقف است.</p>
+{% endif %}
 {% if state.stage %}<p>آخرین عملیات <bdi>{{state.stage}}</bdi></p>{% endif %}
 {% for title, record in [('نتیجهٔ بررسی سفارش', state.preflight), ('جفت جاری', state.pair), ('جفت‌های بسته', state.closed), ('بررسی پس از توقف', state.recovery)] %}
 {% if record %}<details><summary>{{title}}</summary><pre class="report-data" dir="ltr">{{record|tojson(indent=2)}}</pre></details>{% endif %}
 {% endfor %}
 </section>
-{% if state.status in ('armed', 'prop_pending', 'personal_pending', 'paired', 'review') %}
+{% if state.status in ('armed', 'prop_pending', 'personal_pending', 'paired', 'review', 'day_limit') %}
 <form method="post" class="review-actions">
 <input type="hidden" name="csrf" value="{{csrf}}">
 {% if state.status == 'review' %}
@@ -271,7 +277,7 @@ summary { cursor: pointer; }
 {% endif %}
 {% if reports %}
 <section class="review-card"><h2>گزارش اجراهای بایگانی‌شده</h2>
-<ul>{% for id, status in reports %}<li><a href="{{url_for('phase_report', run_id=id)}}">گزارش اجرا {{id}} · {{status}}</a></li>{% endfor %}</ul>
+<ul>{% for id, status in reports %}<li><a href="{{url_for('phase_report', i=phase_number, run_id=id)}}">گزارش اجرا {{id}} · {{status}}</a></li>{% endfor %}</ul>
 </section>
 {% endif %}
 </main>

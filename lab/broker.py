@@ -148,6 +148,15 @@ class Direct(Lab):
         self.start_guard = threading.Lock()
         super().__init__(path, key, clock=clock)
 
+    def size_entry(self, i, state):
+        pass
+
+    def continues_next_session(self, i):
+        return False
+
+    def rollover_closed_pair(self, i, state):
+        pass
+
     def entry_chart(self, state, source=None):
         return (source or self.source)()
 
@@ -388,6 +397,8 @@ class Direct(Lab):
         s["personal_pnl"] = round(
             s["quotes"]["personal"]["balance"] - s["personal_base"], 2
         )
+        pair["day"] = s["day"]
+        self.rollover_closed_pair(i, s)
         s["day_pnl"] = round(s["day_pnl"] + pnl, 2)
         s["losses"] += int(pnl < 0)
         if s["quotes"]["personal"]["balance"] <= 0:
@@ -400,14 +411,13 @@ class Direct(Lab):
         elif (
             s["count"] >= 5
             or s["pnl"] <= -s["base"] * 0.10
-            or s["day_pnl"] <= -s["base"] * 0.05
+            or (not self.continues_next_session(i) and s["day_pnl"] <= -s["base"] * 0.05)
         ):
             state = "ended"
-        elif s["losses"] >= 2:
+        elif s["losses"] >= 2 or s["day_pnl"] <= -s["base"] * 0.05:
             state = "day_limit"
         else:
             state = "armed"
-        pair["day"] = s["day"]
         s.setdefault("closed", []).append(pair)
         s.update(status=state, pair={}, armed_at=self.clock())
         if s.get("exit_only"):
@@ -472,7 +482,11 @@ class Direct(Lab):
                         self.save(i, s, "feed recovered")
                 if hit and hit[0] > max(s["last"], s["armed_at"]):
                     s["stage"] = "risk limit"
+                    self.size_entry(i, s)
                     loss = s["settings"]["prop"]["sl"]
+                    if self.continues_next_session(i) and s["day_pnl"] - loss < -s["base"] * 0.05:
+                        self.save(i, dict(s, status="day_limit"), "next entry exceeds daily loss limit")
+                        return
                     require(
                         s["day_pnl"] - loss >= -s["base"] * 0.05
                         and s["pnl"] - loss >= -s["base"] * 0.10

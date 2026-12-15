@@ -18,7 +18,7 @@ from flask import Flask, abort, g, jsonify, redirect, render_template, request, 
 from werkzeug.serving import make_server
 
 from .account_permissions import enable_demo
-from .account_phase import AccountPhase, ENTRY_STRATEGIES, PHASE
+from .account_phase import AccountPhase, ENTRY_STRATEGIES, PHASES
 from .phase_policy import form_defaults, trading_session
 from .broker import ProbeFailure, probe_error, run_snapshot
 
@@ -296,7 +296,7 @@ def create(accounts, token, origin, phase=None):
 
     def verify_unreserved(account_id):
         if phase is not None and account_id in phase.reserved():
-            abort(409, "Account reserved by phase 1")
+            abort(409, "Account reserved by an active phase")
 
     @app.after_request
     def headers(response):
@@ -353,7 +353,7 @@ def create(accounts, token, origin, phase=None):
     def enable_demo_account(account_id):
         if phase is None:
             abort(404)
-        if phase.load(PHASE)["status"] != "setup":
+        if phase.phase_in_progress() is not None:
             return jsonify(error="PHASE_SETUP_REQUIRED"), 409
         try:
             accounts.enable_demo_trading(account_id)
@@ -367,15 +367,16 @@ def create(accounts, token, origin, phase=None):
     def eligible():
         return jsonify(accounts.public(eligible_only=True))
 
-    @app.route(PREFIX + "/phase/1", methods=["GET", "POST"])
-    def phase_one():
-        if phase is None:
+    @app.route(PREFIX + "/phase/<int:i>", methods=["GET", "POST"])
+    def phase_page(i):
+        if phase is None or i not in PHASES:
             abort(404)
-        defaults = form_defaults(PHASE)
+        defaults = form_defaults(i)
         values = request.form if request.method == "POST" else {}
         def page(error=None, quotes=None):
-            return render_template("account_phase.html", csrf=csrf, state=phase.public(PHASE),
-                                   choices=accounts.public(eligible_only=True), reports=phase.reports(), error=error,
+            return render_template("account_phase.html", csrf=csrf, state=phase.public(i), phase_number=i,
+                                   active_phase=phase.phase_in_progress(),
+                                   choices=accounts.public(eligible_only=True), reports=phase.reports(i), error=error,
                                    defaults=defaults, values=values, quotes=quotes or {}, strategies=ENTRY_STRATEGIES,
                                    session=trading_session(phase.clock()))
         if request.method == "POST":
@@ -403,21 +404,21 @@ def create(accounts, token, origin, phase=None):
                     if manual is not None and manual["unit"] not in ("cash", "price"):
                         abort(400)
                     if action == "preview":
-                        return page(quotes=phase.preview(ids, settings, request.form["stop_distance"], manual))
+                        return page(quotes=phase.preview(ids, settings, request.form["stop_distance"], manual, i=i))
                     phase.start_selected(ids, settings, request.form["stop_distance"], request.form["target_percent"],
-                                         manual=manual, strategy=request.form.get("entry_strategy", "immediate"))
+                                         manual=manual, strategy=request.form.get("entry_strategy", "immediate"), i=i)
                 elif action == "stop":
-                    phase.stop(PHASE)
+                    phase.stop(i)
                 elif action == "inspect":
-                    phase.inspect()
+                    phase.inspect(i)
                 elif action == "inspect_preflight":
                     offsets = phase.tick_offsets({
                         role: {"tick_offset_minutes": request.form.get(f"{role}_tick_offset_minutes", "0")}
                         for role in ("prop", "personal")
                     })
-                    phase.inspect_preflight(offsets)
+                    phase.inspect_preflight(offsets, i=i)
                 elif action == "archive" and request.form.get("acknowledge") == "yes":
-                    phase.archive()
+                    phase.archive(i)
                 else:
                     abort(400)
             except ValueError as exc:
@@ -428,14 +429,14 @@ def create(accounts, token, origin, phase=None):
                 return page("ورودی‌های فرم کامل نیست."), 400
             except Exception as exc:
                 return page(probe_error(exc)), 503
-            return redirect(url_for("phase_one"), 303)
+            return redirect(url_for("phase_page", i=i), 303)
         return page()
 
-    @app.get(PREFIX + "/phase/1/reports/<int:run_id>")
-    def phase_report(run_id):
-        if phase is None:
+    @app.get(PREFIX + "/phase/<int:i>/reports/<int:run_id>")
+    def phase_report(i, run_id):
+        if phase is None or i not in PHASES:
             abort(404)
-        report = phase.report(run_id)
+        report = phase.report(run_id, i=i)
         if report is None:
             abort(404)
         return jsonify(report)
@@ -474,7 +475,8 @@ def main():
 
         def execute_phase():
             while not stop.is_set():
-                phase.step()
+                for i in PHASES:
+                    phase.step(i)
                 stop.wait(1)
 
         server = make_server("127.0.0.1", 8793, app, threaded=True)

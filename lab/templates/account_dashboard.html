@@ -8,7 +8,13 @@
 </style>
 <main data-snapshots="{{url_for('snapshots')}}" data-terminals="{{url_for('terminals')}}">
 <h1>Two Sides Trades</h1>
-{% if phase_available %}<p><a style="color:#a7d6ff" href="{{url_for('phase_one')}}">فاز ۱</a></p>{% endif %}
+{% if phase_available %}
+<nav aria-label="فازهای معامله">
+{% for n, label in [(1, '۱'), (2, '۲'), (3, '۳')] %}
+<a style="color:#a7d6ff" href="{{url_for('phase_page', i=n)}}">فاز {{label}}</a>
+{% endfor %}
+</nav>
+{% endif %}
 <p>داشبورد مدیریت حساب‌ها · نسخه <bdi>{{dashboard_version}}</bdi></p>
 <section>
 <h2>ثبت حساب MT5</h2>
