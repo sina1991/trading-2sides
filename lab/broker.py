@@ -148,6 +148,9 @@ class Direct(Lab):
         self.start_guard = threading.Lock()
         super().__init__(path, key, clock=clock)
 
+    def entry_chart(self, state, source=None):
+        return (source or self.source)()
+
     def check(self, i, s, role):
         require(role in ROLES and role in s["accounts"])
         c = s["accounts"][role]
@@ -197,9 +200,10 @@ class Direct(Lab):
                     require(not ids(other).intersection(ids(s)))
             try:
                 # A probe must never consume a signal or submit a request.
-                chart = self.source()
-                require(len(chart["candles"]) >= 3)
-                feeds.signal(chart, self.clock())
+                strategy = s.get("entry_strategy", "immediate")
+                chart = self.entry_chart(s)
+                require(len(chart["candles"]) >= (1 if strategy == "spike" else 3))
+                feeds.signal(chart, self.clock(), strategy)
                 for r in ROLES:
                     require(
                         self.transport(
@@ -440,7 +444,7 @@ class Direct(Lab):
                     if self.clock() < wait.get("retry_at", 0):
                         return
                     try:
-                        chart = (source or self.source)()
+                        chart = self.entry_chart(s, source)
                     except (FeedPending, OSError, HTTPException) as exc:
                         if not (self.retry_feed or getattr(self, "chain", False)):
                             raise
@@ -450,7 +454,11 @@ class Direct(Lab):
                         s["feed_wait"] = dict(code=code, attempts=n, retry_at=self.clock()+delay)
                         self.save(i, s, "feed waiting " + code if code != wait.get("code") else None)
                         return
-                    hit = feeds.signal(chart, self.clock())
+                    strategy = s.get("entry_strategy", "immediate")
+                    hit = feeds.signal(chart, self.clock(), strategy)
+                    if hit and strategy == "spike":
+                        # enter() accepts the personal side. The prop follows the spike.
+                        hit = (hit[0], OPPOSITE[hit[1]])
                     if s.pop("feed_wait", None):
                         self.save(i, s, "feed recovered")
                 if hit and hit[0] > max(s["last"], s["armed_at"]):
