@@ -47,13 +47,22 @@ class ProbeFailure(Exception):
     pass
 
 
-def run_snapshot(command, payload, timeout=50):
+def run_snapshot(command, payload, timeout=50, *, source=None):
     # Wine descendants can retain write handles. Wait only for Python, then
     # read its already flushed output without waiting for descendant EOF.
     import selectors
     data = json.dumps(payload).encode() + b"\n"
     if len(data) > 32768:
         raise ProbeFailure("WORKER_INPUT")
+    if source is not None:
+        # Keep the Windows command line short. The loader consumes the first
+        # line; the worker reads the separate request from the same buffer.
+        loader = (
+            "import json,sys;"
+            "exec(compile(json.loads(sys.stdin.buffer.readline()),'mt5_worker.py','exec'))"
+        )
+        command = [*command, "-c", loader]
+        data = json.dumps(source).encode() + b"\n" + data
     with subprocess.Popen(command, cwd=Path.home(), stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           bufsize=0) as child, selectors.DefaultSelector() as sel:

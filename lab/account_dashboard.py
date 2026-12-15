@@ -238,7 +238,7 @@ class SnapshotReader:
         identity = {key: credentials[key] for key in ("login", "server", "password")}
         identity["diagnostics"] = True
         with lock:
-            result = run_snapshot(self.command + ["-c", source], [terminal, identity, operation, payload])
+            result = run_snapshot(self.command, [terminal, identity, operation, payload], source=source)
         if "failure" in result:
             failure = result["failure"]
             if failure == "INIT" and type(result.get("code")) is int:

@@ -458,3 +458,16 @@ class WorkerDiagnosticTests(unittest.TestCase):
         self.assertEqual((result["state"], result["position"], result["net"]), ("closed", 789, 474))
         self.assertEqual((result["order_id"], result["deal"]), (456, 123))
         mt.order_send.assert_not_called()
+
+    def test_worker_larger_than_windows_command_limit_loads_over_stdin(self):
+        import sys
+        from lab.broker import run_snapshot
+
+        source = ("#" + "x" * 40000 + "\n"
+                  "import json, sys\n"
+                  "assert len(sys.argv[0]) < 100 and __name__ == '__main__'\n"
+                  "request = json.loads(sys.stdin.buffer.readline())\n"
+                  "print(json.dumps({'operation': request[2]}), flush=True)\n")
+        result = run_snapshot([sys.executable], ["terminal", {"password": "fixture-secret"},
+                                                "recover_acknowledged", {}], source=source)
+        self.assertEqual(result, {"operation": "recover_acknowledged"})
