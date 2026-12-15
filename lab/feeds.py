@@ -32,18 +32,20 @@ def chart():
         conn.close()
 
 
-def signal(payload, now):
-    if payload["strategy"] != "immediate":
-        raise ValueError()
+def signal(payload, now, strategy="immediate"):
+    if strategy not in ("immediate", "spike") or payload["strategy"] != strategy:
+        raise ValueError("Unexpected signal strategy")
+    fields = ("impulse_time",) if strategy == "spike" else ("first_time", "impulse_time", "third_time")
+    kind = "spike" if strategy == "spike" else "p_gap"
     closed = [c for c in payload["candles"] if c["is_open"] in (0, False)]
-    if len(closed) < 3:
+    if len(closed) < len(fields):
         return None
-    stamps = [c["time"] for c in closed[-3:]]
+    stamps = [c["time"] for c in closed[-len(fields):]]
     t = stamps[-1]
     if (
         type(t) != int
         or t % 60
-        or stamps != [t - 120, t - 60, t]
+        or stamps != list(range(t - 60 * (len(fields) - 1), t + 60, 60))
         or not t + 60 <= now < t + 120
     ):
         return None
@@ -51,10 +53,10 @@ def signal(payload, now):
         e
         for e in payload["events"]
         if e.get("qualified") is True
-        and e.get("kind", "p_gap") == "p_gap"
-        and e.get("strategy", "immediate") == "immediate"
+        and e.get("kind", "p_gap") == kind
+        and e.get("strategy", "immediate") == strategy
         and e.get("confirmed_at") == t + 60
-        and [e.get(k) for k in ("first_time", "impulse_time", "third_time")] == stamps
+        and [e.get(key) for key in fields] == stamps
     ]
     if len(matches) != 1:
         return None
