@@ -142,6 +142,11 @@ def prepare(mt, p, closing=None, *, report=None, demo=False):
             req["tp"] = price_for_cash(mt, kind, p, entry, p["tp"], sign, meta)
         else:
             check("sl" not in p and "tp" not in p)
+            if "guard_loss" in p:
+                check(math.isfinite(p["guard_loss"]) and p["guard_loss"] > 0)
+                report["stage"] = "PERSONAL_SL_CALC"
+                req["sl"] = price_for_cash(mt, kind, p, entry, -p["guard_loss"],
+                                           -1 if buy else 1, meta)
     else:
         req["position"] = closing.ticket
     report.update(stage="ORDER_CHECK", sl=req.get("sl"), tp=req.get("tp"))
@@ -188,7 +193,10 @@ def status(mt, p, *, history_window=None):
         if p["role"] == "prop":
             check(pos.sl == p["stop_price"] and pos.tp == p["target_price"])
         else:
-            check(p["role"] == "personal" and pos.sl == 0 and pos.tp == 0)
+            expected_stop = p["stop_price"] if "guard_loss" in p else 0
+            check(p["role"] == "personal" and pos.sl == expected_stop and pos.tp == 0)
+            if "guard_loss" in p:
+                check(math.isfinite(expected_stop) and expected_stop > 0)
         return dict(state="open", ticket=pos.ticket, floating=float(getattr(pos, "profit", 0)),
                     entry_price=float(getattr(pos, "price_open", 0)),
                     entry_ms=int(getattr(pos, "time_msc", 0)))
@@ -425,7 +433,8 @@ def execute(mt, c, op, p):
     close = op == "close"
     pos = None
     if close:
-        check(p["role"] == "personal" or (c.get("manual_demo") and p["role"] == "prop"))
+        check(p["role"] == "personal" or (p["role"] == "prop" and
+              (c.get("manual_demo") or p.get("emergency_close") is True)))
         pos = position(mt, p)
         if pos is None:
             return status(mt, p)
@@ -487,8 +496,8 @@ def execute(mt, c, op, p):
             and deals[0].entry == mt.DEAL_ENTRY_IN
         )
         record["position"] = int(deals[0].position_id)
-        if p["role"] == "prop":
-            record.update(stop_price=request["sl"], target_price=request["tp"])
+        if p["role"] == "prop" or "guard_loss" in p:
+            record.update(stop_price=request["sl"], target_price=request.get("tp", 0))
         check(record["position"] > 0 and record["order_id"] > 0)
         observed = status(mt, dict(p, **record))
         check(observed["state"] == "open")

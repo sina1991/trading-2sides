@@ -5,6 +5,7 @@ from pathlib import Path
 from .engine import Lab, ROLES, OPPOSITE, require
 from . import feeds
 from .immediate import FeedPending
+from .phase_policy import PERSONAL_GUARD_MARGIN
 from http.client import HTTPException
 
 
@@ -241,14 +242,22 @@ class Direct(Lab):
             p["tp"] = round(s["target"] - p["balance"], 2)
             require(p["tp"] > 0)
         else:
-            # A stale form or prior configuration must never attach a bracket.
+            # Ignore stale form brackets; derive the independent loss guard
+            # from this trade's remaining prop target instead.
             p.pop("sl", None)
             p.pop("tp", None)
+            prop = s["settings"]["prop"]
+            remaining = round(s["target"] - s["quotes"]["prop"]["balance"], 2)
+            p["expected_loss"] = round(remaining * p["volume"] / prop["volume"], 2)
+            p["guard_margin"] = PERSONAL_GUARD_MARGIN
+            p["guard_loss"] = round(p["expected_loss"] + p["guard_margin"], 2)
+            require(math.isfinite(p["guard_loss"]) and p["guard_loss"] > 0)
         return p
 
     def enter(self, i, s, stamp, side):
         require(s["count"] < 5 and s["losses"] < 2)
         s.update(last=stamp, pair={})
+        s.pop("rollback_reserved", None)
         for r in ROLES:
             p = self.intent(i, s, r, OPPOSITE[side] if r == "prop" else side)
             require(self.request(i, s, r, "check", p)["state"] == "ready")
@@ -270,6 +279,8 @@ class Direct(Lab):
             fields = ["position", "order_id", "deal"]
             if r == "prop":
                 fields.extend(["stop_price", "target_price"])
+            else:
+                fields.append("stop_price")
             receipt = {k: ack[k] for k in fields}
             require(all(math.isfinite(x) and x > 0 for x in receipt.values()))
             s["pair"][r]["receipt"] = dict(p, **receipt)
@@ -298,6 +309,13 @@ class Direct(Lab):
         for role, observation in zip(ROLES, (prop, personal)):
             pair[role]["observation"] = observation
         if prop["state"] == "open":
+            if personal["state"] == "closed" and personal.get("reason") == "sl" and pair["personal"]["receipt"].get("guard_loss"):
+                s.update(exit_only=True, reason="personal guard closed: waiting for prop exit")
+                s["stage"] = "personal guard closed"
+                event = s["reason"] if not pair.get("guard_triggered") else None
+                pair["guard_triggered"] = True
+                self.save(i, s, event)
+                return
             s["stage"] = "personal closed first"
             require(personal["state"] == "open")
             s["stage"] = "monitoring"
@@ -320,7 +338,13 @@ class Direct(Lab):
         require(personal["state"] == "closed")
         pair["personal"]["observation"] = personal
         s["stage"] = "exit chronology"
-        require(personal["closed_at"] >= prop["closed_at"])
+        early_guard = (personal["closed_at"] < prop["closed_at"] and
+                       pair["personal"]["receipt"].get("guard_loss") and
+                       personal.get("reason") == "sl")
+        require(personal["closed_at"] >= prop["closed_at"] or early_guard)
+        if early_guard:
+            pair["guard_triggered"] = True
+            s["exit_only"] = True
         s["stage"] = "balance reconciliation"
         if not self.refresh(i, s):
             return
@@ -418,4 +442,23 @@ class Direct(Lab):
                     )
                     self.enter(i, s, *hit)
             except Exception:
+                # Roll back a confirmed uncovered prop only when no follower
+                # submission occurred, or the broker definitively rejected it.
+                # Unknown/partial sends must remain observation-only.
+                pair = s.get("pair", {})
+                follower = pair.get("personal", {})
+                opening = follower.get("open", {})
+                no_follower = not follower or (opening.get("code") in (10006, 10014, 10016, 10019)
+                                               and opening.get("volume") == 0)
+                prop = pair.get("prop", {})
+                if no_follower and prop.get("receipt") and "close" not in prop and not s.get("rollback_reserved"):
+                    s["rollback_reserved"] = True
+                    self.save(i, s, "uncovered prop rollback reserved")
+                    try:
+                        receipt = dict(prop["receipt"], emergency_close=True)
+                        observed = self.request(i, s, "prop", "status", receipt)
+                        if observed["state"] == "open":
+                            self.order(i, s, "prop", "close", receipt)
+                    except Exception:
+                        pass
                 self.halt(i, s, "review: " + s.get("stage", "unknown"))

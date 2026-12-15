@@ -213,7 +213,7 @@ class DirectTests(unittest.TestCase):
         self.assertEqual((p["type"], r["type"]), (1, 0))
         self.assertEqual((p["volume"], r["volume"]), (0.8, 0.1))
         self.assertEqual((p["sl"], p["tp"]), (2001.5, 1994))
-        self.assertNotIn("sl", r)
+        self.assertEqual(r["sl"], 1993.6)
         self.assertNotIn("tp", r)
         self.p.exit(4, -120)
         self.assertEqual(self.step(), "armed")
@@ -242,7 +242,7 @@ class DirectTests(unittest.TestCase):
         self.assertEqual(self.step("bear"), "review")
         self.assertFalse(self.p.sent or self.r.sent)
 
-    def test_follow_without_personal_levels(self):
+    def test_follow_with_broker_guard(self):
         clean = dict(CFG, personal=dict(symbol="XAUUSD", volume=0.1, deviation=7))
         self.lab.start(1, clean, DAY)
         self.now += 5
@@ -254,8 +254,8 @@ class DirectTests(unittest.TestCase):
             self.lab.public(1)["settings"]["personal"],
             self.lab.public(1)["pair"]["personal"]["receipt"],
         ]:
-            self.assertTrue({"sl", "tp", "stop_price", "target_price"}.isdisjoint(obj))
-        self.assertEqual((self.r.pos.sl, self.r.pos.tp), (0, 0))
+            self.assertNotIn("tp", obj)
+        self.assertEqual((self.r.pos.sl, self.r.pos.tp), (2006.5, 0))
 
     def test_manual_prop_close(self):
         self.start()
@@ -266,6 +266,136 @@ class DirectTests(unittest.TestCase):
         self.assertEqual(self.r.sent[-1]["position"], 51)
         self.step()
         self.assertEqual(len(self.r.sent), 2)
+
+    def test_guard_recomputed_after_prop_loss(self):
+        self.start()
+        self.step()
+        receipt = self.lab.load(1)["pair"]["personal"]["receipt"]
+        self.assertEqual((receipt["expected_loss"], receipt["guard_loss"]), (60, 65))
+        self.p.exit(4, -120)
+        self.step()
+        self.now += 60
+        self.step("bear")
+        receipt = self.lab.load(1)["pair"]["personal"]["receipt"]
+        self.assertEqual((receipt["expected_loss"], receipt["guard_loss"]), (75, 80))
+        self.assertEqual(self.r.sent[-1]["sl"], 2008)
+
+    def test_guard_exit_waits_for_prop_without_duplicate_orders(self):
+        self.start()
+        self.step()
+        self.r.exit(4, -65)
+        self.assertEqual(self.step(), "paired")
+        self.assertTrue(self.lab.load(1)["exit_only"])
+        self.assertTrue(self.lab.load(1)["pair"]["guard_triggered"])
+        self.assertEqual(self.step(), "paired")
+        self.assertEqual((len(self.p.sent), len(self.r.sent)), (1, 1))
+        self.p.exit(5, 480)
+        self.assertEqual(self.step(), "review")
+        self.assertEqual(len(self.r.sent), 1)
+        closed = self.lab.load(1)["closed"][-1]
+        self.assertEqual(closed["personal"]["net"], -65)
+
+    def test_delayed_prop_status_after_both_broker_exits(self):
+        self.start()
+        self.step()
+        self.p.exit(5, 480)
+        self.r.exit(4, -65)
+        self.assertEqual(self.step(), "passed")
+        self.step()
+        self.assertEqual(len(self.r.sent), 1)
+
+    def test_early_guard_and_later_prop_close_between_polls(self):
+        self.start()
+        self.step()
+        self.r.exit(4, -65)
+        self.r.history[-1].time_msc = 1000
+        self.p.exit(5, 480)
+        self.p.history[-1].time_msc = 2000
+        self.assertEqual(self.step(), "review")
+        self.assertTrue(self.lab.load(1)["closed"][-1]["guard_triggered"])
+        self.assertEqual(len(self.r.sent), 1)
+
+    def test_guard_works_with_prop_connection_lost(self):
+        self.start()
+        self.step()
+        self.p.t.connected = False
+        self.r.exit(4, -65)
+        self.assertEqual(self.step(), "paired")
+        self.assertEqual(len(self.r.sent), 1)
+        self.p.t.connected = True
+        self.p.exit(5, 480)
+        self.assertEqual(self.step(), "review")
+        self.assertEqual(len(self.r.sent), 1)
+
+    def test_missing_or_changed_broker_guard_halts(self):
+        self.start()
+        self.step()
+        self.r.pos.sl = 0
+        self.assertEqual(self.step(), "review")
+        self.assertEqual(len(self.r.sent), 1)
+
+    def test_invalid_guard_never_sends(self):
+        self.start()
+        self.step()
+        intent = self.lab.load(1)["pair"]["personal"]["intent"]
+        self.r.pos = None
+        for value in (0, -1, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                worker.prepare(self.r, dict(intent, guard_loss=value))
+        self.assertEqual(len(self.r.sent), 1)
+
+    def test_guard_not_confirmed_does_not_pair(self):
+        self.start()
+        self.r.after = lambda: setattr(self.r.pos, "sl", 0)
+        self.assertEqual(self.step(), "review")
+        self.assertEqual((len(self.p.sent), len(self.r.sent)), (1, 1))
+
+    def test_definitive_follower_rejection_rolls_back_prop_once(self):
+        self.start()
+        self.r.problem = "reject"
+        self.assertEqual(self.step(), "review")
+        self.assertIsNone(self.p.pos)
+        self.step()
+        self.assertEqual((len(self.p.sent), len(self.r.sent)), (2, 1))
+
+    def test_guard_closes_between_observation_and_close_request(self):
+        self.start()
+        self.step()
+        send = self.lab.transport
+        def racing(i, role, credentials, op, params):
+            if role == "personal" and op == "close":
+                self.r.exit(4, -65)
+            return send(i, role, credentials, op, params)
+        self.lab.transport = racing
+        self.p.exit(5, 480)
+        self.assertEqual(self.step(), "passed")
+        self.assertEqual(len(self.r.sent), 1)
+
+    def test_follower_filled_then_timeout_never_rolls_back_blindly(self):
+        self.start()
+        def lost_reply():
+            raise TimeoutError()
+        self.r.after = lost_reply
+        self.assertEqual(self.step(), "review")
+        self.assertIsNotNone(self.r.pos)
+        self.assertIsNotNone(self.p.pos)
+        self.step()
+        self.assertEqual((len(self.p.sent), len(self.r.sent)), (1, 1))
+
+    def test_rollback_timeout_never_resubmits(self):
+        self.start()
+        self.r.problem = "reject"
+        send = self.lab.transport
+        def lost_close(i, role, credentials, op, params):
+            if role == "prop" and op == "close":
+                self.p.problem = "timeout"
+            return send(i, role, credentials, op, params)
+        self.lab.transport = lost_close
+        self.assertEqual(self.step(), "review")
+        self.assertTrue(self.lab.load(1)["rollback_reserved"])
+        self.p.problem = ""
+        self.step()
+        self.assertEqual((len(self.p.sent), len(self.r.sent)), (2, 1))
 
     def test_prop_exit_during_follower_fill(self):
         self.start()
@@ -461,7 +591,7 @@ def failure(role, problem):
         if problem in ("check", "stale"):
             self.assertEqual(self.p.sent + self.r.sent, [])
         else:
-            self.assertEqual(len(self.p.sent), 1)
+            self.assertEqual(len(self.p.sent), 2 if role == "r" and problem == "reject" else 1)
             self.assertEqual(len(self.r.sent), int(role == "r"))
 
     return test

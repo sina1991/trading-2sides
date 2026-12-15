@@ -61,7 +61,7 @@ class ChainTests(unittest.TestCase):
             self.assertEqual((s["status"],s["target"]),("paired",target))
             a,b=(self.mt[i,r] for r in ("prop","personal"))
             self.assertEqual((a.sent[0]["type"],b.sent[0]["type"]),(1,0))
-            self.assertNotIn("sl",b.sent[0])
+            self.assertGreater(b.sent[0]["sl"],0)
             self.assertNotIn("tp",b.sent[0])
             a.exit(5,target-6000)
             s=self.step(i)
@@ -383,6 +383,30 @@ class ChainTests(unittest.TestCase):
         self.reboot()
         self.step(1)
         self.assertEqual([len(self.mt[1,r].sent) for r in ("prop","personal")],[1,2])
+
+    def test_restart_after_personal_guard_keeps_monitoring_prop(self):
+        self.start(1)
+        self.step(1)
+        self.mt[1,"personal"].exit(4,-485)
+        self.assertEqual(self.step(1)["status"],"paired")
+        self.reboot()
+        self.assertEqual(self.step(1)["status"],"paired")
+        self.mt[1,"prop"].exit(5,480)
+        s = self.step(1)
+        self.assertEqual(s["status"],"review")
+        self.assertEqual(len(s["closed"]),1)
+        self.assertEqual([len(self.mt[1,r].sent) for r in ("prop","personal")],[1,1])
+
+    def test_guard_status_is_visible_in_panel(self):
+        self.start(1)
+        s = self.step(1)
+        self.assertGreater(s["pair"]["personal"]["receipt"]["stop_price"],0)
+        client = create(self.lab,"operator-token").test_client()
+        page = client.get("/phase/1",base_url="http://127.0.0.1:8792",
+                          auth=("operator","operator-token"))
+        self.assertEqual(page.status_code,200)
+        self.assertIn("SL بروکر",page.text)
+        self.assertIn("ثبت SL تأیید شد",page.text)
 
     def test_restart_pending_never_replay(self):
         self.start(1)

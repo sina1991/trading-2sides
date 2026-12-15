@@ -8,6 +8,7 @@ TARGET_PERCENT = {1: 8, 2: 5, 3: 6}
 PREVIOUS_COST = {1: 50, 2: 110, 3: 177.5}
 PAYOUT_PERCENT = {1: 0, 2: 0, 3: 80}
 DEVIATION = 30
+PERSONAL_GUARD_MARGIN = 5.0
 
 
 def risk_settings(i, spec, balance):
