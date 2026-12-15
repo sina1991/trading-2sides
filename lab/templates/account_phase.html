@@ -13,28 +13,39 @@ label{display:block;margin:.5rem 0}input,select,button{font:inherit}pre{white-sp
 <h1>فاز ۱</h1>
 <p>وضعیت <bdi>{{state.status}}</bdi>{% if state.reason %} · <bdi>{{state.reason}}</bdi>{% endif %}</p>
 {% if error %}<p role="alert">عملیات انجام نشد · <bdi>{{error}}</bdi></p>{% endif %}
+<p>روز معاملاتی <bdi>{{session.day}}</bdi> · ورود از <bdi>{{defaults.opens}}</bdi> لندن تا <bdi>{{defaults.closes}}</bdi> نیویورک · {% if session.active %}باز{% else %}بسته{% endif %}</p>
 {% if state.status == "setup" %}
 {% if choices|length >= 2 %}
 <form method="post">
 <input type="hidden" name="csrf" value="{{csrf}}">
+<p>پیش‌فرض فاز ۱ از سیاست مشترک پروژه می‌آید. حجم شخصی پیش‌فرض بر اساس نسبت {{defaults.personal_ratio}}٪ است. سقف ریسک اسمی معامله {{defaults.trade_risk}}٪ و روزانه {{defaults.daily_risk}}٪ است.</p>
 {% for role, name in [('prop', 'پراپ'), ('personal', 'شخصی')] %}
+{% set quote = quotes.get(role, {}) %}
 <fieldset>
 <legend>{{name}}</legend>
 <label>حساب <select name="{{role}}_account" required>
 <option value="">انتخاب حساب</option>
-{% for account in choices %}<option value="{{account.id}}">{{account.login}} · {{account.broker}}</option>{% endfor %}
+{% for account in choices %}<option value="{{account.id}}" {% if values.get(role ~ '_account') == account.id|string %}selected{% endif %}>{{account.login}} · {{account.broker}}</option>{% endfor %}
 </select></label>
-<label>نماد طلای XAU/USD در بروکر <input name="{{role}}_symbol" dir="ltr" maxlength="48" required></label>
-<label>حجم به لات <input name="{{role}}_volume" type="number" min="0.000001" step="any" required></label>
-<label>انحراف مجاز به پوینت <input name="{{role}}_deviation" type="number" min="0" required></label>
+<label>نماد طلای XAU/USD در بروکر <input name="{{role}}_symbol" dir="ltr" maxlength="48" list="{{role}}-symbols" value="{{values.get(role ~ '_symbol', defaults.settings[role].symbol)}}" required></label>
+<datalist id="{{role}}-symbols">
+{% for symbol in quote.get('symbols', [defaults.settings[role].symbol]) %}<option value="{{symbol}}">{% endfor %}
+</datalist>
+<label>حجم به لات <input name="{{role}}_volume" type="number" step="any"
+    {% if quote.minimum is defined %}min="{{quote.minimum}}" max="{{quote.maximum}}"{% else %}min="0.000001"{% endif %}
+    value="{{values.get(role ~ '_volume', defaults.settings[role].volume)}}" required></label>
+{% if quote.step is defined %}<p>حداقل {{quote.minimum}}، حداکثر {{quote.maximum}}، گام حجم {{quote.step}} لات</p>{% endif %}
+<label>انحراف مجاز به پوینت <input name="{{role}}_deviation" type="number" min="0" value="{{values.get(role ~ '_deviation', defaults.settings[role].deviation)}}" required></label>
 {% if role == "prop" %}
-<label>حد ضرر اسمی به ارز حساب <input name="prop_sl" type="number" min="0.01" step="0.01" required></label>
+<label>فاصلهٔ حد ضرر در قیمت طلا <input name="stop_distance" type="number" min="0.01" step="any" value="{{values.get('stop_distance', defaults.stop_distance)}}" required></label>
+<label>هدف سود پراپ (%) <input name="target_percent" type="number" min="0.01" step="any" value="{{values.get('target_percent', defaults.target)}}" required></label>
+{% if quote.stop_cash is defined %}<p>زیان اسمی برآوردی در پیش‌نمایش <bdi>{{'%.2f'|format(quote.stop_cash)}} {{quote.currency}}</bdi></p>{% endif %}
 {% endif %}
 </fieldset>
 {% endfor %}
-<label>تاریخ معاملاتی بروکر <input name="day" type="date" required></label>
-<label><input name="confirm" type="checkbox" value="yes" required> ارسال خودکار سفارش به هر دو حساب انتخاب‌شده را برای یک جفت معامله تأیید می‌کنم.</label>
-<button name="action" value="start">آماده‌سازی و شروع فاز ۱</button>
+<button name="action" value="preview">پیش‌نمایش نمادها و شرایط بروکر</button>
+<label><input name="confirm" type="checkbox" value="yes"> ارسال خودکار سفارش به هر دو حساب انتخاب‌شده را برای یک جفت معامله تأیید می‌کنم.</label>
+<button name="action" value="start" {% if not session.active %}disabled{% endif %}>آماده‌سازی و شروع فاز ۱</button>
 </form>
 {% else %}
 <p>برای شروع، دو حساب دارای اتصال و ترمینال اختصاصی لازم است.</p>

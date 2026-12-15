@@ -137,7 +137,16 @@ def prepare(mt, p, closing=None, *, report=None, demo=False):
         if p["role"] == "prop":
             sign = 1 if buy else -1
             report["stage"] = "SL_CALC"
-            req["sl"] = price_for_cash(mt, kind, p, entry, -p["sl"], -sign, meta)
+            if "stop_distance" in p:
+                desired = (entry - sign * p["stop_distance"]) / meta.trade_tick_size
+                ticks = math.ceil(desired - 1e-8) if buy else math.floor(desired + 1e-8)
+                stop = round(ticks * meta.trade_tick_size, meta.digits)
+                check(stop > 0 and sign * (entry - stop) > 0)
+                risk = mt.order_calc_profit(kind, symbol, volume, entry, stop)
+                check(risk is not None and math.isfinite(risk) and 0 < -risk <= p["sl"] + 1e-6)
+                req["sl"] = stop
+            else:
+                req["sl"] = price_for_cash(mt, kind, p, entry, -p["sl"], -sign, meta)
             report["stage"] = "TP_CALC"
             req["tp"] = price_for_cash(mt, kind, p, entry, p["tp"], sign, meta)
         else:
@@ -372,6 +381,40 @@ def confirm_demo(mt, c, p, req, record, closing):
     return dict(record, state="unconfirmed", reason=reason)
 
 
+def configuration(mt, a, p, *, require_trade=False):
+    symbols = mt.symbols_get()
+    if symbols is None:
+        raise ValueError("symbol inventory unavailable")
+    names = sorted({item.name for item in symbols
+                    if item.currency_base == "XAU" and item.currency_profit == "USD"})
+    result = dict(state="configuration", symbols=names, currency=a.currency)
+    symbol = p["symbol"]
+    if symbol not in names:
+        check(not require_trade)
+        return result
+    meta = mt.symbol_info(symbol)
+    check(meta and math.isfinite(meta.trade_contract_size) and meta.trade_contract_size > 0)
+    check(meta.volume_step > 0 and meta.volume_min > 0 and meta.volume_max >= meta.volume_min)
+    result.update(contract_size=meta.trade_contract_size, base_asset=meta.currency_base,
+                  quote_asset=meta.currency_profit, minimum=meta.volume_min,
+                  maximum=meta.volume_max, step=meta.volume_step)
+    volume = float(p["volume"])
+    valid_volume = (math.isfinite(volume) and meta.volume_min <= volume <= meta.volume_max
+                    and abs(volume / meta.volume_step - round(volume / meta.volume_step)) < 1e-7)
+    if require_trade:
+        check(valid_volume)
+    if valid_volume and p.get("stop_distance") is not None:
+        distance = float(p["stop_distance"])
+        check(math.isfinite(distance) and distance > 0 and mt.symbol_select(symbol, True))
+        tick = mt.symbol_info_tick(symbol)
+        check(tick and tick.bid > distance and tick.ask > 0)
+        values = (mt.order_calc_profit(mt.ORDER_TYPE_BUY, symbol, volume, tick.ask, tick.ask - distance),
+                  mt.order_calc_profit(mt.ORDER_TYPE_SELL, symbol, volume, tick.bid, tick.bid + distance))
+        check(all(value is not None and math.isfinite(value) and value < 0 for value in values))
+        result["stop_cash"] = max(-value for value in values)
+    return result
+
+
 def execute(mt, c, op, p):
     if c.get("chain_demo") and op == "recover":
         return recover_demo(mt, c, p)
@@ -387,7 +430,7 @@ def execute(mt, c, op, p):
             if not a.trade_allowed or not a.trade_expert:
                 return dict(state="ACCOUNT_TRADING_DISABLED")
     else:
-        a = account(mt, c, probe=op == "probe" or (op == "spec" and c.get("chain_demo")))
+        a = account(mt, c, probe=op in ("probe", "configuration") or (op == "spec" and c.get("chain_demo")))
     if c.get("manual_demo"):
         if c.get("chain_demo"):
             check(p["symbol"] == "XAUUSD")
@@ -411,6 +454,8 @@ def execute(mt, c, op, p):
         return dict(state="spec", day=datetime.fromtimestamp(tick.time, timezone.utc).date().isoformat(),
                     loss=max(losses), tick_size=meta.trade_tick_size,
                     volume_min=meta.volume_min, volume_step=meta.volume_step, volume_max=meta.volume_max)
+    if op == "configuration":
+        return configuration(mt, a, p)
     if op == "exposure":
         positions, orders = mt.positions_get(), mt.orders_get()
         check(positions is not None and orders is not None)
@@ -419,10 +464,9 @@ def execute(mt, c, op, p):
         empty(mt)
         check(p["symbol"] and mt.symbol_select(p["symbol"], True))
         if p.get("contract_report") is True:
-            meta = mt.symbol_info(p["symbol"])
-            check(meta and math.isfinite(meta.trade_contract_size) and meta.trade_contract_size > 0)
-            return dict(state="ready", currency=a.currency, contract_size=meta.trade_contract_size,
-                        base_asset=meta.currency_base, quote_asset=meta.currency_profit)
+            report = configuration(mt, a, p, require_trade=True)
+            report["state"] = "ready"
+            return report
         return {"state": "ready"}
     if op in ("snapshot", "probe"):
         return dict(

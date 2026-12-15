@@ -1,8 +1,10 @@
 """First paired execution using identities selected from the account dashboard."""
 
 import json
+import math
+from decimal import Decimal, ROUND_CEILING
 
-from . import immediate
+from . import immediate, phase_policy
 from .broker import Direct, probe_error
 from .engine import ROLES, initial, require
 
@@ -27,17 +29,33 @@ class AccountPhase(Direct):
             return set()
         return {entry["id"] for entry in state["accounts"].values()}
 
-    def start_selected(self, ids, settings, day):
+    def preview(self, ids, settings, distance):
+        choices = self.registry.phase_accounts(ids)
+        return {role: self.transport(PHASE, role, choices[role], "configuration", {
+            "symbol": settings[role]["symbol"].strip(),
+            "volume": settings[role]["volume"],
+            "stop_distance": distance if role == "prop" else None,
+        }) for role in ROLES}
+
+    def start_selected(self, ids, settings, distance, target):
+        distance, target = float(distance), float(target)
+        require(all(math.isfinite(value) and value > 0 for value in (distance, target)))
+        settings = {role: dict(settings[role]) for role in ROLES}
         with self.lock[PHASE]:
             state = self.load(PHASE)
             require(state["status"] == "setup" and ids[0] != ids[1])
+            session = phase_policy.trading_session(self.clock())
+            if not session["active"]:
+                raise ValueError("خارج از پنجرهٔ ورود اروپا تا آمریکا")
             state["accounts"] = self.registry.phase_accounts(ids)
             state["quotes"] = {}
             reports = {}
             for role in ROLES:
                 account = state["accounts"][role]
                 report = self.transport(PHASE, role, account, "ready",
-                                        {"symbol": settings[role]["symbol"], "contract_report": True})
+                                        {"symbol": settings[role]["symbol"], "contract_report": True,
+                                         "volume": settings[role]["volume"],
+                                         "stop_distance": distance if role == "prop" else None})
                 require(report["state"] == "ready")
                 reports[role] = report
                 require(self.check(PHASE, state, role))
@@ -47,23 +65,49 @@ class AccountPhase(Direct):
                     and all(report["base_asset"] == "XAU" and report["quote_asset"] == "USD"
                             for report in reports.values()))
             quote = state["quotes"]["prop"]
-            require(0 < float(settings["prop"]["sl"]) <= 0.02 * min(quote["balance"], quote["equity"]))
+            budget = phase_policy.TRADE_RISK_PERCENT / 100 * min(quote["balance"], quote["equity"])
+            nominal = float(Decimal(str(prop["stop_cash"])).quantize(Decimal("0.01"), rounding=ROUND_CEILING))
+            if not 0 < nominal <= budget:
+                raise ValueError("حد ضرر برآوردی از سقف ریسک معامله بیشتر است")
+            confirmed_target = round(quote["balance"] * (1 + target / 100), 2)
+            require(math.isfinite(confirmed_target) and confirmed_target > quote["balance"])
+            settings["prop"]["sl"] = nominal
             self.save(PHASE, state, "accounts selected and verified")
-            self.start(PHASE, settings, day)
+            current = phase_policy.trading_session(self.clock())
+            require(current["active"] and current["day"] == session["day"])
+            self.start(PHASE, settings, session["day"])
+            state = self.load(PHASE)
+            state.update(target=round(state["base"] * (1 + target / 100), 2),
+                         target_percent=target, stop_distance=distance, session=session)
+            self.save(PHASE, state, "session and parameters confirmed")
 
     def intent(self, i, state, role, side):
         intent = super().intent(i, state, role, side)
         if role == "prop":
             quote = state["quotes"][role]
-            require(intent["sl"] <= 0.02 * min(state["base"], quote["balance"], quote["equity"]))
+            require(intent["sl"] <= phase_policy.TRADE_RISK_PERCENT / 100 * min(
+                state["base"], quote["balance"], quote["equity"]))
+            if "stop_distance" in state:
+                intent["stop_distance"] = state["stop_distance"]
         return intent
+
+    def order(self, i, state, role, operation, payload):
+        if role == "prop" and operation == "open":
+            session = phase_policy.trading_session(self.clock())
+            require(session["active"] and session["day"] == state["day"])
+        return super().order(i, state, role, operation, payload)
 
     def step(self, i=PHASE, source=None):
         with self.lock[i]:
             state = self.load(i)
-            if state["status"] == "armed" and state["count"] >= 1:
-                self.save(i, dict(state, status="ended"), "first pair completed")
-                return
+            if state["status"] == "armed":
+                session = phase_policy.trading_session(self.clock())
+                if state["count"] >= 1:
+                    self.save(i, dict(state, status="ended"), "first pair completed")
+                    return
+                if not session["active"] or session["day"] != state["day"]:
+                    self.save(i, dict(state, status="ended"), "entry session closed")
+                    return
             super().step(i, source)
             state = self.load(i)
             if state["status"] == "armed" and state["count"] >= 1:

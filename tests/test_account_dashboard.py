@@ -117,8 +117,10 @@ class AccountDashboardTests(unittest.TestCase):
 
 class AccountPhaseTests(unittest.TestCase):
     def setUp(self):
+        from datetime import datetime, timezone
         from lab.account_phase import AccountPhase
 
+        self.now = datetime(2026, 12, 15, 13, tzinfo=timezone.utc).timestamp()
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         home = Path(directory.name)
@@ -136,7 +138,7 @@ class AccountPhaseTests(unittest.TestCase):
         ], [])
         self.snapshot = snapshot
         reader.trade = self.trade
-        self.accounts = Accounts(home / "accounts.sqlite", key, snapshot, lambda: 1000, terminals=reader)
+        self.accounts = Accounts(home / "accounts.sqlite", key, snapshot, lambda: self.now, terminals=reader)
         for i, broker in enumerate(("Broker-A", "Broker-B"), start=1):
             self.accounts.register(str(i), "fixture-secret", broker)
             path = list(reader.paths.values())[i-1]
@@ -144,19 +146,21 @@ class AccountPhaseTests(unittest.TestCase):
         self.accounts.poll()
         self.db = home / "phase.sqlite"
         self.key = key
-        self.engine = AccountPhase(self.db, key, self.accounts, source=self.chart, clock=lambda: 1000)
+        self.engine = AccountPhase(self.db, key, self.accounts, source=self.chart, clock=lambda: self.now)
         self.addCleanup(self.engine.db.close)
 
     def chart(self):
-        return dict(strategy="immediate", candles=[dict(time=t, is_open=False) for t in (840, 900, 960)],
+        return dict(strategy="immediate", candles=[dict(time=t, is_open=False) for t in (self.now - 180, self.now - 120, self.now - 60)],
                     events=[])
 
     def trade(self, phase, role, credentials, op, payload):
         self.transport_log.append((role, op, credentials["server"]))
         if op == "snapshot":
             return self.snapshot(credentials)
-        if op == "ready":
-            return dict(state="ready", currency="USD", contract_size=100, base_asset="XAU", quote_asset="USD")
+        if op in ("ready", "configuration"):
+            return dict(state=op, currency="USD", contract_size=100, base_asset="XAU", quote_asset="USD",
+                        stop_cash=float(payload.get("stop_distance") or 0), symbols=["XAUUSD.a", "XAUUSD.b"],
+                        minimum=0.01, maximum=100, step=0.01)
         if op == "check":
             return dict(state="ready")
         if op == "open":
@@ -177,8 +181,8 @@ class AccountPhaseTests(unittest.TestCase):
 
     def test_select_accounts_block_excess_risk_and_reserve(self):
         with self.assertRaises(ValueError):
-            self.engine.start_selected((1, 2), self.settings(121), "2026-12-15")
-        self.engine.start_selected((1, 2), self.settings(120), "2026-12-15")
+            self.engine.start_selected((1, 2), self.settings(121), 121, 8)
+        self.engine.start_selected((1, 2), self.settings(120), 120, 8)
         self.assertEqual(self.engine.reserved(), {1, 2})
         self.assertEqual(self.engine.public(1)["target"], 6480)
         self.assertNotIn("fixture-secret", repr(self.engine.public(1)))
@@ -188,17 +192,17 @@ class AccountPhaseTests(unittest.TestCase):
         from lab.account_phase import AccountPhase
         from unittest.mock import patch
 
-        self.engine.start_selected((1, 2), self.settings(120), "2026-12-15")
+        self.engine.start_selected((1, 2), self.settings(120), 120, 8)
         state = self.engine.load(1)
-        state["armed_at"] = 900
+        state["armed_at"] = self.now - 120
         self.engine.save(1, state)
         self.fail_personal = True
-        with patch("lab.feeds.signal", return_value=(960, "BUY")):
+        with patch("lab.feeds.signal", return_value=(self.now - 30, "BUY")):
             self.engine.step()
         self.assertEqual(self.engine.public(1)["status"], "review")
         self.assertEqual([role for role, op, _ in self.transport_log if op == "open"], ["prop", "personal"])
         self.assertFalse(any(op == "close" for _, op, _ in self.transport_log))
-        restarted = AccountPhase(self.db, self.key, self.accounts, source=self.chart, clock=lambda: 1000)
+        restarted = AccountPhase(self.db, self.key, self.accounts, source=self.chart, clock=lambda: self.now)
         self.addCleanup(restarted.db.close)
         restarted.step()
         restarted.inspect()
@@ -212,7 +216,7 @@ class AccountPhaseTests(unittest.TestCase):
         headers = {"Origin": origin}
         client = create(self.accounts, "operator-token", origin, self.engine).test_client()
         self.assertIn("XAU/USD", client.get(PREFIX + "/phase/1", **auth).text)
-        self.engine.start_selected((1, 2), self.settings(120), "2026-12-15")
+        self.engine.start_selected((1, 2), self.settings(120), 120, 8)
         page = client.get(PREFIX + "/phase/1", **auth)
         csrf = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
         failed = client.post(PREFIX + "/accounts/1/remove", data=dict(login="1", broker="Broker-A", csrf=csrf),
@@ -229,3 +233,55 @@ class AccountPhaseTests(unittest.TestCase):
         reports = self.engine.reports()
         self.assertEqual(reports, [(1, "review")])
         self.assertNotIn("fixture-secret", repr(self.engine.report(1)))
+
+    def test_preview_keeps_choices_and_defaults_without_submitting_orders(self):
+        origin = "https://trade.example"
+        auth = {"auth": ("operator", "operator-token")}
+        client = create(self.accounts, "operator-token", origin, self.engine).test_client()
+        path = PREFIX + "/phase/1"
+        page = client.get(path, **auth).text
+        self.assertIn('value="0.8"', page)
+        self.assertIn('value="0.1"', page)
+        self.assertIn('value="30"', page)
+        self.assertNotIn('type="date"', page)
+        csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
+        data = dict(csrf=csrf, action="preview", prop_account="1", personal_account="2",
+                    prop_symbol="XAUUSD.a", personal_symbol="XAUUSD.b",
+                    prop_volume="0.70", personal_volume="0.10", prop_deviation="20",
+                    personal_deviation="30", stop_distance="1.5", target_percent="8")
+        response = client.post(path, data=data, headers={"Origin": origin}, **auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('value="0.70"', response.text)
+        self.assertIn('value="1" selected', response.text)
+        self.assertIn('<option value="XAUUSD.b">', response.text)
+        self.assertEqual(self.engine.public(1)["status"], "setup")
+        self.assertEqual([op for _, op, _ in self.transport_log], ["configuration", "configuration"])
+
+    def test_session_closes_entry_without_preventing_monitoring(self):
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        self.engine.start_selected((1, 2), self.settings(120), 120, 9)
+        self.assertEqual(self.engine.public(1)["target"], 6540)
+        self.assertEqual(self.engine.public(1)["day"], "2026-12-15")
+        self.now = datetime(2026, 12, 15, 22, tzinfo=timezone.utc).timestamp()
+        self.engine.step()
+        self.assertEqual(self.engine.public(1)["status"], "ended")
+        state = self.engine.load(1)
+        self.engine.save(1, dict(state, status="paired"))
+        with patch.object(self.engine, "monitor") as monitor:
+            self.engine.step()
+            monitor.assert_called_once()
+
+    def test_london_and_new_york_change_clocks_on_different_dates(self):
+        from datetime import datetime, timezone
+        from lab.phase_policy import trading_session
+        def instant(month, day, hour):
+            return datetime(2026, month, day, hour, tzinfo=timezone.utc).timestamp()
+        winter_offset = trading_session(instant(3, 10, 12))
+        self.assertEqual(winter_offset["opens"], instant(3, 10, 8))
+        self.assertEqual(winter_offset["closes"], instant(3, 10, 21))
+        summer_offset = trading_session(instant(6, 15, 12))
+        self.assertEqual(summer_offset["opens"], instant(6, 15, 7))
+        self.assertEqual(summer_offset["closes"], instant(6, 15, 21))
+        self.assertFalse(trading_session(instant(6, 15, 21))["active"])
+        self.assertFalse(trading_session(instant(6, 14, 12))["active"])

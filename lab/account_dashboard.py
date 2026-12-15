@@ -17,6 +17,7 @@ from flask import Flask, abort, g, jsonify, redirect, render_template, request, 
 from werkzeug.serving import make_server
 
 from .account_phase import AccountPhase, PHASE
+from .phase_policy import form_defaults, trading_session
 from .broker import probe_error, run_snapshot
 
 PREFIX = "/trading-2sides-next"
@@ -331,19 +332,26 @@ def create(accounts, token, origin, phase=None):
     def phase_one():
         if phase is None:
             abort(404)
-        def page(error=None):
+        defaults = form_defaults(PHASE)
+        values = request.form if request.method == "POST" else {}
+        def page(error=None, quotes=None):
             return render_template("account_phase.html", csrf=csrf, state=phase.public(PHASE),
-                                   choices=accounts.public(eligible_only=True), reports=phase.reports(), error=error)
+                                   choices=accounts.public(eligible_only=True), reports=phase.reports(), error=error,
+                                   defaults=defaults, values=values, quotes=quotes or {},
+                                   session=trading_session(phase.clock()))
         if request.method == "POST":
             try:
                 action = request.form["action"]
-                if action == "start" and request.form.get("confirm") == "yes":
+                if action in ("preview", "start"):
+                    if action == "start" and request.form.get("confirm") != "yes":
+                        abort(400)
                     settings = {role: {key: request.form[f"{role}_{key}"]
                                        for key in ("symbol", "volume", "deviation")}
                                 for role in ("prop", "personal")}
-                    settings["prop"]["sl"] = request.form["prop_sl"]
                     ids = tuple(int(request.form[f"{role}_account"]) for role in ("prop", "personal"))
-                    phase.start_selected(ids, settings, request.form["day"])
+                    if action == "preview":
+                        return page(quotes=phase.preview(ids, settings, request.form["stop_distance"]))
+                    phase.start_selected(ids, settings, request.form["stop_distance"], request.form["target_percent"])
                 elif action == "stop":
                     phase.stop(PHASE)
                 elif action == "inspect":
@@ -352,8 +360,12 @@ def create(accounts, token, origin, phase=None):
                     phase.archive()
                 else:
                     abort(400)
-            except (ValueError, KeyError) as exc:
-                return page(probe_error(exc)), 409
+            except ValueError as exc:
+                message = str(exc)
+                return page(message if message and any("\u0600" <= char <= "\u06ff" for char in message)
+                            else probe_error(exc)), 409
+            except KeyError:
+                return page("ورودی‌های فرم کامل نیست."), 400
             except Exception as exc:
                 return page(probe_error(exc)), 503
             return redirect(url_for("phase_one"), 303)

@@ -1,4 +1,6 @@
 """Defaults taken from TwoSides.html. Money comes from broker observations."""
+from datetime import datetime, time, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal, ROUND_DOWN, ROUND_CEILING
 
 PROP_VOLUME = 0.8
@@ -9,6 +11,29 @@ PREVIOUS_COST = {1: 50, 2: 110, 3: 177.5}
 PAYOUT_PERCENT = {1: 0, 2: 0, 3: 80}
 DEVIATION = 30
 PERSONAL_GUARD_MARGIN = 5.0
+TRADE_RISK_PERCENT = 2
+DAILY_RISK_PERCENT = 5
+EUROPE_OPEN = time(8)
+US_CLOSE = time(17)
+LONDON = ZoneInfo("Europe/London")
+NEW_YORK = ZoneInfo("America/New_York")
+
+
+def trading_session(timestamp):
+    now = datetime.fromtimestamp(timestamp, timezone.utc)
+    day = now.astimezone(LONDON).date()
+    opened = datetime.combine(day, EUROPE_OPEN, LONDON)
+    closed = datetime.combine(day, US_CLOSE, NEW_YORK)
+    return dict(day=day.isoformat(), opens=opened.timestamp(), closes=closed.timestamp(),
+                active=day.weekday() < 5 and opened <= now < closed,
+                weekday=day.weekday() < 5)
+
+
+def form_defaults(i):
+    return dict(settings=settings(i, None), stop_distance=STOP_DISTANCE,
+                target=TARGET_PERCENT[i], personal_ratio=PERSONAL_RATIO[i],
+                trade_risk=TRADE_RISK_PERCENT, daily_risk=DAILY_RISK_PERCENT,
+                opens=EUROPE_OPEN.strftime("%H:%M"), closes=US_CLOSE.strftime("%H:%M"))
 
 
 def risk_settings(i, spec, balance):
