@@ -1,3 +1,11 @@
+# Unreleased · account dashboard
+
+ثبت و تست حساب از Overview و انتخاب حساب ثبت‌شده در صفحه فاز.
+
+# Unreleased · phase result
+
+نمایش نتیجه، شماره حساب‌ها، مسیر فاز بعد و شروع مجدد در Overview و صفحه فاز.
+
 # Unreleased · phase reset
 
 ریست مستقل هر فاز از پنل و بازگشت به تنظیم حساب‌ها پس از تأیید خالی بودن حساب‌ها.

@@ -84,6 +84,29 @@ class Chain(Direct):
             s.pop("margin_report",None)
             self.save(i,s)
 
+    def registered_accounts(self):
+        """List demo account identities currently registered in the phase slots."""
+        return sorted({account["login"] for phase in (1, 2, 3)
+                       for account in self.load(phase)["accounts"].values()})
+
+    def select_account(self, i, role, login):
+        for phase in (i, *(j for j in (1, 2, 3) if j != i)):
+            for account in self.load(phase)["accounts"].values():
+                if account["login"] == login:
+                    if i == 1 and self.transport is transport:
+                        pin = os.getenv("DEMO_" + role.upper() + "_SHA")
+                        require(hashlib.sha256(login.encode()).hexdigest() == pin)
+                    self.register(i, role, login, account["server"], account["password"])
+                    return
+        raise ValueError("account is not registered")
+
+    def test_account_connection(self, i, role):
+        with self.lock[i]:
+            s = self.load(i)
+            require(role in ROLES and role in s["accounts"])
+            self.check(i, s, role)
+            self.save(i, s)
+
     def bind(self, i, role, s, credentials):
         old = s["accounts"].get(role, credentials)
         terminal = os.environ[f"MT5_{i}_{role.upper()}"]
@@ -393,7 +416,17 @@ class Chain(Direct):
             self.save(i, s, "simulator policy applied; broker day automatic")
 
     def public(self, i):
-        data = super().public(i)
+        with self.lock[i]:
+            data = super().public(i)
+            if data["status"] in ("passed", "ended", "exhausted"):
+                state = self.load(i)
+                data["result_accounts"] = {
+                    role: account["login"] for role, account in state["accounts"].items()
+                }
+                data["prop_passed"] = (
+                    data["status"] == "passed"
+                    or bool(data.get("target") and data["base"] + data["pnl"] >= data["target"])
+                )
         data["archived_count"] = len(data.pop("archives", []))
         volume = data["settings"].get("prop", {}).get("volume")
         if data["status"] == "setup":
@@ -447,12 +480,15 @@ class Chain(Direct):
                     if self.clock() >= self.preparation_due.get(i,0):
                         self.check_margin(i)
                         return
-                if s.get("monitoring") and all(r in s["accounts"] for r in ROLES):
-                    if any(self.clock()-s["quotes"].get(r, {}).get("checked", 0) >= 15 for r in ROLES):
-                        for r in ROLES:
-                            self.check(i, s, r)
-                        self.save(i, s)
-                return
+            if s["status"] in ("setup", "passed", "ended", "exhausted", "day_limit"):
+                due = [role for role in s["accounts"]
+                       if self.clock() - s["quotes"].get(role, {}).get("checked", 0) >= 15]
+                for role in due:
+                    self.check(i, s, role)
+                if due:
+                    self.save(i, s)
+                if s["status"] == "setup":
+                    return
         with self.lock[i]:
             s = self.load(i)
             if s.get("automatic_policy") and s["status"] in ("armed","day_limit"):

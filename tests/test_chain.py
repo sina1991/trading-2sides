@@ -576,3 +576,49 @@ class ChainTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.lab.reset_phase(2)
         self.assertEqual(self.lab.load(2)["count"], 3)
+
+    def test_phase_result_and_restart_are_visible_in_both_dashboards(self):
+        token = "operator-token"
+        client = create(self.lab, token).test_client()
+        origin = "http://127.0.0.1:8792"
+        opt = dict(base_url=origin, auth=("operator", token))
+        for status, label in (("passed", "حساب پراپ پاس شد"), ("ended", "(Fail)")):
+            s = self.lab.load(1)
+            s["status"] = status
+            self.lab.save(1, s)
+            for path in ("/", "/phase/1"):
+                page = client.get(path, **opt)
+                self.assertIn(label, page.text)
+                self.assertIn("<bdi>101</bdi>", page.text)
+                self.assertIn("<bdi>102</bdi>", page.text)
+                self.assertIn("شروع مجدد فاز 1", page.text)
+                self.assertEqual("رفتن به فاز 2" in page.text, status == "passed")
+        import re
+        csrf = re.search('name=csrf value="([^"]+)', client.get("/", **opt).text)[1]
+        response = client.post("/phase/1", **opt, headers={"Origin": origin},
+                               data=dict(csrf=csrf, action="chain_reset", confirm="demo"))
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(self.lab.load(1)["status"], "setup")
+
+    def test_overview_registration_and_registered_phase_selection(self):
+        import re
+        token = "operator-token"
+        origin = "http://127.0.0.1:8792"
+        opt = dict(base_url=origin, auth=("operator", token))
+        client = create(self.lab, token).test_client()
+        overview = client.get("/", **opt)
+        self.assertIn("تست اتصال شخصی", overview.text)
+        self.assertIn('name=password', overview.text)
+        csrf = re.search('name=csrf value="([^"]+)', overview.text)[1]
+        phase = client.get("/phase/2", **opt)
+        self.assertIn('value="102"', phase.text)
+        self.assertNotIn('name=password', phase.text)
+        def submit(action, **fields):
+            return client.post("/phase/2", **opt, headers={"Origin": origin},
+                               data=dict(csrf=csrf, action=action, role="personal", **fields))
+        self.assertEqual(submit("chain_select", login="999").status_code, 400)
+        self.assertEqual(submit("chain_test_account").status_code, 303)
+        self.assertTrue(self.lab.load(2)["quotes"]["personal"]["connected"])
+        self.assertEqual(submit("chain_select", login="102").status_code, 303)
+        self.assertEqual(self.lab.load(2)["accounts"]["personal"]["login"], "102")
+        self.assertFalse(any(mt.sent for mt in self.mt.values()))

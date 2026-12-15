@@ -45,8 +45,8 @@
 - [`ORIGIN`](../../lab/app.py#L10) · 10
 - [`read_secret`](../../lab/app.py#L13) · 13
 - [`create`](../../lab/app.py#L29) · 29
-- [`run`](../../lab/app.py#L219) · 219
-- [`main`](../../lab/app.py#L252) · 252
+- [`run`](../../lab/app.py#L228) · 228
+- [`main`](../../lab/app.py#L261) · 261
 
 ### [lab/bind_demo.py](../../lab/bind_demo.py)
 
@@ -78,22 +78,25 @@
 - [`Chain`](../../lab/chain.py#L43) · 43
 - [`Chain.__init__`](../../lab/chain.py#L46) · 46
 - [`Chain.register`](../../lab/chain.py#L53) · 53
-- [`Chain.bind`](../../lab/chain.py#L87) · 87
-- [`Chain.running_trial`](../../lab/chain.py#L106) · 106
-- [`Chain.request`](../../lab/chain.py#L110) · 110
-- [`Chain.unresolved_debit`](../../lab/chain.py#L117) · 117
-- [`Chain.record_unresolved_debit`](../../lab/chain.py#L140) · 140
-- [`Chain.reconcile`](../../lab/chain.py#L156) · 156
-- [`Chain.reset_phase`](../../lab/chain.py#L235) · 235
-- [`Chain.start_fresh_after_review`](../../lab/chain.py#L262) · 262
-- [`Chain.resume_reconciled`](../../lab/chain.py#L265) · 265
-- [`Chain.halt`](../../lab/chain.py#L295) · 295
-- [`Chain.market`](../../lab/chain.py#L310) · 310
-- [`Chain.check_margin`](../../lab/chain.py#L315) · 315
-- [`Chain.start_auto`](../../lab/chain.py#L375) · 375
-- [`Chain.public`](../../lab/chain.py#L395) · 395
-- [`Chain.step`](../../lab/chain.py#L431) · 431
-- [`Chain.start`](../../lab/chain.py#L474) · 474
+- [`Chain.registered_accounts`](../../lab/chain.py#L87) · 87
+- [`Chain.select_account`](../../lab/chain.py#L92) · 92
+- [`Chain.test_account_connection`](../../lab/chain.py#L103) · 103
+- [`Chain.bind`](../../lab/chain.py#L110) · 110
+- [`Chain.running_trial`](../../lab/chain.py#L129) · 129
+- [`Chain.request`](../../lab/chain.py#L133) · 133
+- [`Chain.unresolved_debit`](../../lab/chain.py#L140) · 140
+- [`Chain.record_unresolved_debit`](../../lab/chain.py#L163) · 163
+- [`Chain.reconcile`](../../lab/chain.py#L179) · 179
+- [`Chain.reset_phase`](../../lab/chain.py#L258) · 258
+- [`Chain.start_fresh_after_review`](../../lab/chain.py#L285) · 285
+- [`Chain.resume_reconciled`](../../lab/chain.py#L288) · 288
+- [`Chain.halt`](../../lab/chain.py#L318) · 318
+- [`Chain.market`](../../lab/chain.py#L333) · 333
+- [`Chain.check_margin`](../../lab/chain.py#L338) · 338
+- [`Chain.start_auto`](../../lab/chain.py#L398) · 398
+- [`Chain.public`](../../lab/chain.py#L418) · 418
+- [`Chain.step`](../../lab/chain.py#L464) · 464
+- [`Chain.start`](../../lab/chain.py#L510) · 510
 
 ### [lab/defer_update.py](../../lab/defer_update.py)
 
@@ -449,6 +452,8 @@
 - [`ChainTests.test_fresh_start_keeps_risk_limit`](../../tests/test_chain.py#L546) · 546
 - [`ChainTests.test_reset_completed_phases_and_replace_phase_two_account`](../../tests/test_chain.py#L558) · 558
 - [`ChainTests.test_reset_rejects_unverified_account`](../../tests/test_chain.py#L571) · 571
+- [`ChainTests.test_phase_result_and_restart_are_visible_in_both_dashboards`](../../tests/test_chain.py#L580) · 580
+- [`ChainTests.test_overview_registration_and_registered_phase_selection`](../../tests/test_chain.py#L603) · 603
 
 ### [tests/test_direct.py](../../tests/test_direct.py)
 

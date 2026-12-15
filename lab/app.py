@@ -3,7 +3,7 @@ import os
 import secrets
 import threading
 from pathlib import Path
-from flask import Flask, render_template, request, abort, redirect, Response
+from flask import Flask, render_template, request, abort, redirect, Response, url_for
 from .engine import Lab, ROLES
 
 PREFIX = "/trading-2sides-lab"
@@ -118,7 +118,7 @@ def create(lab, token, operator=None):
     @app.get(prefix + "/")
     def overview():
         return render_template(
-            "index.html", phases={i: lab.public(i) for i in (1, 2, 3)}
+            "index.html", phases={i: lab.public(i) for i in (1, 2, 3)}, csrf=csrf
         )
 
     @app.get(prefix + "/demo")
@@ -173,8 +173,16 @@ def create(lab, token, operator=None):
                     return redirect(request.path, 303)
                 if probe and action not in ("register", "test"):
                     abort(403)
+                if action == "chain_select" and getattr(lab, "chain", False):
+                    lab.select_account(i, f["role"], f["login"])
+                    return redirect(request.path, 303)
+                if action == "chain_test_account" and getattr(lab, "chain", False):
+                    lab.test_account_connection(i, f["role"])
+                    return redirect(url_for("overview"), 303)
                 if action == "register":
                     lab.register(i, f["role"], f["login"], f["server"], f["password"])
+                    if getattr(lab, "chain", False):
+                        return redirect(url_for("overview"), 303)
                 elif action == "test":
                     if probe:
                         lab.queue(i, f["role"], f["ticket"], session=f.get("mode") == "session")
@@ -210,7 +218,8 @@ def create(lab, token, operator=None):
                 )
             return redirect(request.path, 303)
         return render_template(
-            "index.html", phases={i: lab.public(i)}, current=i, csrf=csrf
+            "index.html", phases={i: lab.public(i)}, current=i, csrf=csrf,
+            registered_accounts=lab.registered_accounts() if getattr(lab, "chain", False) else ()
         )
 
     return app

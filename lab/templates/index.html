@@ -1,5 +1,5 @@
 <!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-{% if chain and current and (phases[current].status in ('armed','paired','day_limit','review') or (phases[current].status=='setup' and phases[current].preparing)) %}<meta http-equiv=refresh content=10>{% elif monitor and not trial_form and current and (phases[current].monitoring or phases[current].polling) %}<meta http-equiv="refresh" content="5">{% elif probe and current and phases[current].testing %}<meta http-equiv="refresh" content="3">{% elif not current %}<meta http-equiv="refresh" content="15">{% endif %}
+{% if chain and current and (phases[current].status in ('armed','paired','day_limit','review','passed','ended','exhausted') or (phases[current].status=='setup' and phases[current].accounts)) %}<meta http-equiv=refresh content=10>{% elif monitor and not trial_form and current and (phases[current].monitoring or phases[current].polling) %}<meta http-equiv="refresh" content="5">{% elif probe and current and phases[current].testing %}<meta http-equiv="refresh" content="3">{% elif not current %}<meta http-equiv="refresh" content="15">{% endif %}
 <title>Two Sides | مدیریت فازها</title>
 <style>
 *{box-sizing:border-box}body{max-width:1060px;margin:3vw auto;padding:14px;background:#0b1524;color:#edf4ff;font:15px/1.9 Tahoma,sans-serif}
@@ -28,6 +28,19 @@ button,a,input,select{padding:9px;border-radius:9px;font:inherit}button,a{backgr
 {% endif %}
 {% for i,s in phases.items() %}
 <section><header><h2>فاز {{i}} · {{labels.get(s.status,s.status)}}</h2><b>هدف {{[8,5,6][i-1]}}٪ · جفت {{s.count}} از ۵</b></header>
+{% if chain and s.status in ('passed','ended','exhausted') %}
+<article aria-label="نتیجه نهایی فاز">
+<h3>{{'حساب پراپ پاس شد' if s.prop_passed else 'حساب پراپ فاز را پاس نکرد (Fail)'}}</h3>
+<p>شماره حساب پراپ <bdi>{{s.result_accounts.get('prop','—')}}</bdi> · شماره حساب شخصی <bdi>{{s.result_accounts.get('personal','—')}}</bdi></p>
+{% if s.status=='exhausted' %}<p>موجودی حساب شخصی به پایان رسیده است.</p>{% endif %}
+{% if s.status=='passed' and i<3 %}
+<p>برای ادامه با این حساب‌ها، به فاز {{i+1}} بروید و آن‌ها را در تنظیمات همان فاز ثبت کنید.</p>
+<p><a href="{{url_for('phase',i=i+1)}}">رفتن به فاز {{i+1}}</a></p>
+{% endif %}
+<form method=post action="{{url_for('phase',i=i)}}">{{hidden('chain_reset')}}<button name=confirm value=demo>شروع مجدد فاز {{i}}</button></form>
+<p>سابقه این اجرا بایگانی می‌شود و فاز برای تنظیم حساب‌ها و شروع دوباره آماده خواهد شد.</p>
+</article>
+{% endif %}
 {% if monitor and s.status=='setup' %}
 <p>پایش خودکار دو حساب · {{'فعال' if s.monitoring else 'متوقف'}}{% if not manual %} · فقط خواندن موجودی · بدون سفارش{% endif %}</p>
 {% if s.monitoring %}<small>بررسی هر حساب ۱۵ ثانیه پس از پاسخ موفق · هنگام قطع ارتباط فاصله بیشتر می‌شود. بازیابی پایش بعد از راه‌اندازی مجدد فعال است.</small>{% endif %}
@@ -64,8 +77,27 @@ button,a,input,select{padding:9px;border-radius:9px;font:inherit}button,a{backgr
 {% elif role in s.polling %}<small>در حال دریافت اطلاعات بروکر</small>{% endif %}
 {% if monitor and q and q.connected %}<p>خواندن موفق پیاپی {{q.samples}}</p>{% endif %}
 {% endif %}
+{% if chain and not current %}
+{% if a %}<form method=post action="{{url_for('phase',i=i)}}">{{hidden('chain_test_account',role)}}<button>تست اتصال {{name}}</button></form>{% endif %}
+{% if s.status=='setup' %}
+<details><summary>{{'ثبت حساب جایگزین' if a else 'ثبت حساب'}}</summary>
+<form method=post action="{{url_for('phase',i=i)}}" autocomplete=off>
+{{hidden('register',role)}}<label>شماره حساب<input name=login inputmode=numeric required></label>
+<input type=hidden name=server value="MetaQuotes-Demo">
+<label>رمز معاملاتی MT5<input type=password name=password autocomplete=new-password required></label>
+<button>ثبت حساب دمو</button></form></details>
+{% endif %}
+{% elif chain and current and s.status=='setup' %}
+{% if registered_accounts %}
+<form method=post>{{hidden('chain_select',role)}}
+<label>حساب ثبت‌شده <select name=login required><option value="">انتخاب حساب</option>
+{% for login in registered_accounts %}<option value="{{login}}">{{login}}</option>{% endfor %}
+</select></label><button>انتخاب حساب {{name}}</button></form>
+{% endif %}
+<p><a href="{{url_for('overview')}}">ثبت حساب و تست اتصال در Overview</a></p>
+{% endif %}
 {% if current and not trial_form and not s.testing and (chain or not s.monitoring) and not s.polling %}
-{% if s.status=='setup' %}<details {{'open' if not a}}><summary>{{'جایگزینی حساب' if a else 'ثبت حساب'}}</summary>
+{% if not chain and s.status=='setup' %}<details {{'open' if not a}}><summary>{{'جایگزینی حساب' if a else 'ثبت حساب'}}</summary>
 <form method=post autocomplete=off>{{hidden('register',role)}}<label>شماره حساب<input name=login inputmode=numeric required></label><label>سرور بروکر<input name=server {% if chain %}value="MetaQuotes-Demo" readonly{% endif %} required></label><label>{{"رمز معاملاتی MT5" if direct else "رمز Investor"}}<input type=password name=password autocomplete=new-password required></label><button>ثبت حساب</button></form></details>{% endif %}
 {% if not chain and a and (not direct or s.status=='setup') %}<form method=post>{{hidden('test',role)}}{% if probe %}<input type=hidden name=ticket value="{{s.ticket}}">{% endif %}<button>تست اتصال {{name}}</button>{% if probe %}<button name=mode value=session>خواندن موجودی از ترمینال باز</button>{% endif %}</form>{% endif %}
 {% if not direct and role in s.pair %}{% set x=s.pair[role] %}<p>{{x.intent.side}} · {{x.intent.volume}} لات · {{x.result}}</p>SL {{x.intent.sl}} · TP {{x.intent.tp}}{% endif %}
