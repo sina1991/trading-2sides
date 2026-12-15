@@ -1,0 +1,549 @@
+"""One isolated MT5 request. All data, including credentials, travels on stdin."""
+
+import json
+import math
+import sys
+import time
+from datetime import datetime, timezone
+
+MAGIC = 20301991
+
+
+def check(ok):
+    if not ok:
+        raise ValueError("unconfirmed broker state")
+
+
+def account(mt, c, *, probe=False):
+    info = mt.terminal_info()
+    a = mt.account_info()
+    if not info or not info.connected or not a:
+        raise ConnectionError()
+    if c.get("manual_demo"):
+        check(a.trade_mode == mt.ACCOUNT_TRADE_MODE_DEMO and a.server == "MetaQuotes-Demo"
+              and a.currency == "USD")
+    if not probe:
+        check(info.trade_allowed and not info.tradeapi_disabled)
+        check(a.trade_allowed and a.trade_expert)
+    check(
+        str(a.login) == c["login"]
+        and a.server == c["server"]
+    )
+    return a
+
+
+def empty(mt):
+    check(mt.positions_get() == () and mt.orders_get() == ())
+
+
+def price_for_cash(mt, kind, p, entry, cash, sign, meta):
+    tick = meta.trade_tick_size
+
+    def result(n):
+        price = round(entry + sign * n * tick, meta.digits)
+        check(price > 0)
+        value = mt.order_calc_profit(kind, p["symbol"], p["volume"], entry, price)
+        check(value is not None and math.isfinite(value) and value * cash > 0)
+        return price, abs(value)
+
+    _, unit = result(1)
+    ticks = abs(cash) / unit
+    # Round stops toward entry and targets away from it.
+    n = math.floor(ticks + 1e-8) if cash < 0 else math.ceil(ticks - 1e-8)
+    check(n >= 1)
+    price, actual = result(n)
+    check(
+        (cash < 0 and actual <= abs(cash) + 1e-6)
+        or (cash > 0 and actual >= cash - 1e-6)
+    )
+    return price
+
+
+def quote(mt, symbol, report, demo):
+    # Only the two pinned MetaQuotes demo terminals may use the observed +02 clock.
+    end = time.monotonic() + 4
+    first = None
+    while True:
+        tick = mt.symbol_info_tick(symbol)
+        report["stage"] = "NO_TICK"
+        if tick:
+            report.update(stage="INVALID_QUOTE", bid=tick.bid, ask=tick.ask)
+            if 0 < tick.bid <= tick.ask and math.isfinite(tick.ask) and tick.time > 0:
+                raw = time.time() - tick.time
+                report.update(stage="TICK_TIME", tick_age_seconds=round(raw, 3))
+                if -2 <= raw <= 15:
+                    report["offset_seconds"] = 0
+                    return tick
+                check(demo and symbol == "XAUUSD" and -2 <= raw + 7200 <= 15)
+                stamp = getattr(tick, "time_msc", 0)
+                check(stamp > 0 and stamp // 1000 == tick.time)
+                report.update(stage="WAIT_NEW_TICK", offset_seconds=7200,
+                              adjusted_age_seconds=round(raw + 7200, 3))
+                if first is None:
+                    first = stamp
+                elif stamp > first:
+                    return tick
+                else:
+                    check(stamp == first)
+        check(demo and time.monotonic() < end)
+        time.sleep(.1)
+
+
+def prepare(mt, p, closing=None, *, report=None, demo=False):
+    if report is None:
+        report = {}
+    report["stage"] = "SYMBOL_SELECT"
+    symbol = p["symbol"]
+    check(mt.symbol_select(symbol, True))
+    report["stage"] = "SYMBOL_INFO"
+    meta = mt.symbol_info(symbol)
+    check(meta)
+    for field in ("volume_min", "volume_step", "trade_tick_size", "filling_mode",
+                  "trade_stops_level", "point", "trade_mode", "trade_exemode"):
+        report[field] = getattr(meta, field, None)
+    tick = quote(mt, symbol, report, demo)
+    report["stage"] = "VOLUME"
+    volume = p["volume"]
+    check(meta.volume_min <= volume <= meta.volume_max and meta.volume_step > 0)
+    steps = volume / meta.volume_step
+    check(abs(steps - round(steps)) < 1e-7 and meta.trade_tick_size > 0)
+    check(p["side"] in ("BUY", "SELL") and 0 <= p["deviation"] < 2**31)
+    buy = (p["side"] == "BUY") != (closing is not None)
+    kind = mt.ORDER_TYPE_BUY if buy else mt.ORDER_TYPE_SELL
+    entry = tick.ask if buy else tick.bid
+    report["stage"] = "FILLING_POLICY"
+    if meta.filling_mode & 1:
+        filling = mt.ORDER_FILLING_FOK
+    elif meta.filling_mode & 2:
+        filling = mt.ORDER_FILLING_IOC
+    else:
+        raise ValueError("unsupported filling policy")
+    req = dict(
+        action=mt.TRADE_ACTION_DEAL,
+        symbol=symbol,
+        type=kind,
+        volume=volume,
+        deviation=p["deviation"],
+        type_filling=filling,
+        magic=MAGIC,
+        comment=p["id"],
+    )
+    if meta.trade_exemode != mt.SYMBOL_TRADE_EXECUTION_MARKET:
+        req["price"] = entry
+    if closing is None:
+        report["stage"] = "POSITIONS_OR_ORDERS"
+        empty(mt)
+        check(p["role"] in ("personal", "prop"))
+        if p["role"] == "prop":
+            sign = 1 if buy else -1
+            report["stage"] = "SL_CALC"
+            req["sl"] = price_for_cash(mt, kind, p, entry, -p["sl"], -sign, meta)
+            report["stage"] = "TP_CALC"
+            req["tp"] = price_for_cash(mt, kind, p, entry, p["tp"], sign, meta)
+        else:
+            check("sl" not in p and "tp" not in p)
+    else:
+        req["position"] = closing.ticket
+    report.update(stage="ORDER_CHECK", sl=req.get("sl"), tp=req.get("tp"))
+    if demo and closing is None and p.get("measure_margin"):
+        free = mt.account_info().margin_free
+        needed = mt.order_calc_margin(kind, symbol, p["volume"], entry)
+        if needed is not None and math.isfinite(needed) and needed >= 0 and math.isfinite(free):
+            report.update(required=round(needed,2), free=round(free,2),
+                          deficit=round(max(0,needed-free),2))
+    checked = mt.order_check(req)
+    if checked is not None:
+        report["retcode"] = int(checked.retcode)
+    check(checked is not None and checked.retcode == 0)
+    report["stage"] = "READY"
+    return req
+
+
+def position(mt, p):
+    positions = mt.positions_get()
+    orders = mt.orders_get()
+    if positions is None or orders is None:
+        raise ConnectionError()
+    check(orders == ())
+    if not positions:
+        return None
+    check(len(positions) == 1)
+    pos = positions[0]
+    check(
+        pos.identifier == p["position"]
+        and pos.symbol == p["symbol"]
+        and pos.magic == MAGIC
+    )
+    check(
+        pos.volume == p["volume"]
+        and pos.type
+        == (mt.POSITION_TYPE_BUY if p["side"] == "BUY" else mt.POSITION_TYPE_SELL)
+    )
+    return pos
+
+
+def status(mt, p, *, history_window=None):
+    pos = position(mt, p)
+    if pos:
+        if p["role"] == "prop":
+            check(pos.sl == p["stop_price"] and pos.tp == p["target_price"])
+        else:
+            check(p["role"] == "personal" and pos.sl == 0 and pos.tp == 0)
+        return dict(state="open", ticket=pos.ticket, floating=float(getattr(pos, "profit", 0)),
+                    entry_price=float(getattr(pos, "price_open", 0)),
+                    entry_ms=int(getattr(pos, "time_msc", 0)))
+    history = mt.history_deals_get(position=p["position"])
+    if history_window is not None and not any(
+            d.entry == mt.DEAL_ENTRY_OUT for d in history or ()):
+        history = tuple(d for d in history_window if d.position_id == p["position"])
+    if not history:
+        raise ConnectionError()
+    check(
+        history
+        and all(
+            d.position_id == p["position"] and d.symbol == p["symbol"] for d in history
+        )
+    )
+    incoming = [d for d in history if d.entry == mt.DEAL_ENTRY_IN]
+    outgoing = [d for d in history if d.entry == mt.DEAL_ENTRY_OUT]
+    check(len(incoming) + len(outgoing) == len(history) and outgoing and incoming)
+    check(all(d.magic == MAGIC and d.order == p["order_id"] for d in incoming))
+    check(
+        all(
+            abs(sum(d.volume for d in group) - p["volume"]) < 1e-8
+            for group in (incoming, outgoing)
+        )
+    )
+    if "recover_ticket" in p:
+        check(len(incoming) == 1 and incoming[0].ticket == p["recover_ticket"])
+        check(all(d.volume > 0 and math.isfinite(d.volume) for d in history))
+        check(all(d.type != incoming[0].type for d in outgoing))
+        check(min(d.time_msc for d in outgoing) >= incoming[0].time_msc)
+    reasons = {d.reason for d in outgoing}
+    reason = (
+        "tp"
+        if reasons == {mt.DEAL_REASON_TP}
+        else "sl" if reasons == {mt.DEAL_REASON_SL} else "other"
+    )
+    return dict(
+        state="closed",
+        exit_price=sum(getattr(d, "price", 0) * d.volume for d in outgoing) / p["volume"],
+        closed_at=max(d.time_msc for d in outgoing),
+        reason=reason,
+        net=round(sum(d.profit + d.commission + d.swap + d.fee for d in history), 2),
+    )
+
+
+def inspect_demo(mt, c):
+    positions, orders = mt.positions_get(), mt.orders_get()
+    check(positions is not None and orders is not None)
+    account(mt, c, probe=True)
+    return dict(state="observed", pending=len(orders), positions=[
+        dict(symbol=x.symbol, side="BUY" if x.type == mt.POSITION_TYPE_BUY else "SELL",
+             volume=x.volume, price=x.price_open, sl=x.sl, tp=x.tp, pnl=x.profit)
+        for x in positions])
+
+
+def recover_demo(mt, c, p):
+    """Resolve an acknowledged entry from its exact deal, without submitting orders."""
+    account(mt, c, probe=True)
+    check(p["order_id"] > 0 and p["deal"] > 0)
+    # MT5 filters ticket= by DEAL_ORDER. Verify the distinct deal ticket below.
+    deals = mt.history_deals_get(ticket=p["order_id"])
+    def summary(rows):
+        if rows is not None:
+            return dict(count=len(rows))
+        try:
+            return dict(count=None, code=int(mt.last_error()[0]))
+        except AttributeError:
+            return dict(count=None)
+
+    report = {"order_filter": summary(deals)}
+    window = None
+    if not deals:
+        parts = p.get("id", "").split(":")
+        if len(parts) == 3 and parts[1].isdigit():
+            stamp = int(parts[1])
+            if 0 < stamp <= time.time() + 120:
+                window = mt.history_deals_get(max(0, stamp - 3600), stamp + 36 * 3600)
+                report["date_range"] = summary(window)
+                window = window or ()
+                deals = tuple(d for d in window if getattr(d, "order", None) == p["order_id"])
+    if not deals:
+        return dict(state="waiting", diagnostic="ORDER_HISTORY_MISSING", history_probe=report)
+    check(len(deals) == 1)
+    d = deals[0]
+    check(d.ticket == p["deal"] and d.order == p["order_id"]
+          and d.magic == MAGIC and d.entry == mt.DEAL_ENTRY_IN
+          and d.symbol == p["symbol"] and d.volume == p["volume"]
+          and d.type == (mt.ORDER_TYPE_BUY if p["side"] == "BUY" else mt.ORDER_TYPE_SELL)
+          and d.position_id > 0)
+    receipt = dict(p, position=d.position_id)
+    observed = status(mt, dict(receipt, recover_ticket=d.ticket), history_window=window)
+    account(mt, c, probe=True)
+    return dict(observed, position=d.position_id, evidence="exact_entry_deal", history_probe=report)
+
+
+def confirm_demo(mt, c, p, req, record, closing):
+    start = time.monotonic()
+    order = record["order_id"]
+    reason = "response"
+    try:
+        check(order > 0 and record["deal"] > 0 and 0 < record["price"] < math.inf)
+        for attempt, delay in enumerate((0, .1, .2, .4, .8), 1):
+            if delay:
+                time.sleep(delay)
+            record["attempts"] = attempt
+            reason = "account"
+            account(mt, c, probe=True)
+            if closing:
+                reason = "exit_history"
+                try:
+                    result = status(mt, p)
+                except (ConnectionError, ValueError):
+                    continue
+                if result["state"] == "closed":
+                    record.update(result)
+                    return record
+                continue
+            reason = "position_missing"
+            positions = mt.positions_get()
+            if not positions:
+                continue
+            reason = "position_conflict"
+            check(len(positions) == 1 and mt.orders_get() == ())
+            x = positions[0]
+            check(x.identifier > 0 and x.ticket > 0 and x.magic == MAGIC
+                  and x.comment == p["id"] and x.symbol == p["symbol"]
+                  and x.type == req["type"] and x.volume == p["volume"])
+            reason = "price_or_stops"
+            check(x.price_open == record["price"] and x.sl == req.get("sl", 0)
+                  and x.tp == req.get("tp", 0))
+            reason = "history_unavailable"
+            deals = mt.history_deals_get(position=x.identifier)
+            if not deals:
+                deals = mt.history_deals_get(ticket=order)
+            if deals:
+                reason = "deal_conflict"
+                check(len(deals) == 1)
+                d = deals[0]
+                check(d.position_id == x.identifier and d.ticket == record["deal"]
+                      and d.order == order and d.magic == MAGIC and d.entry == mt.DEAL_ENTRY_IN
+                      and d.symbol == x.symbol and d.volume == x.volume)
+                evidence = "deal"
+            else:
+                orders = mt.history_orders_get(ticket=order)
+                if orders:
+                    reason = "order_conflict"
+                    check(len(orders) == 1)
+                    o = orders[0]
+                    check(o.ticket == order and o.position_id == x.identifier
+                          and o.magic == MAGIC and o.symbol == x.symbol and o.type == x.type
+                          and o.state == mt.ORDER_STATE_FILLED and o.volume_initial == x.volume)
+                reason = "history_delayed"
+                if attempt < 5:
+                    continue
+                reason = "position_order_mismatch"
+                check(x.identifier == x.ticket == order)
+                evidence = "order_position" if orders else "exact_position"
+            reason = "position_changed"
+            receipt = dict(p, position=x.identifier, order_id=order,
+                           stop_price=x.sl, target_price=x.tp)
+            observed = status(mt, receipt)
+            check(observed["state"] == "open" and observed["ticket"] == x.ticket
+                  and observed["entry_price"] == x.price_open)
+            account(mt, c, probe=True)
+            record.update(state="filled", evidence=evidence, id=p["id"], side=p["side"],
+                          position=x.identifier, entry_ms=observed["entry_ms"],
+                          stop_price=x.sl, target_price=x.tp)
+            return record
+    except Exception:
+        pass
+    finally:
+        record["confirm_ms"] = round((time.monotonic() - start) * 1000)
+    return dict(record, state="unconfirmed", reason=reason)
+
+
+def execute(mt, c, op, p):
+    if c.get("chain_demo") and op == "recover":
+        return recover_demo(mt, c, p)
+    if c.get("manual_demo") and op == "inspect":
+        account(mt, c, probe=True)
+        return inspect_demo(mt, c)
+    if c.get("manual_demo") and op in ("check", "status"):
+        a = account(mt, c, probe=True)
+        if op == "check":
+            info = mt.terminal_info()
+            if info.tradeapi_disabled or not info.trade_allowed:
+                return dict(state="TERMINAL_TRADING_DISABLED")
+            if not a.trade_allowed or not a.trade_expert:
+                return dict(state="ACCOUNT_TRADING_DISABLED")
+    else:
+        a = account(mt, c, probe=op == "probe" or (op == "spec" and c.get("chain_demo")))
+    if c.get("manual_demo"):
+        if c.get("chain_demo"):
+            check(p["symbol"] == "XAUUSD")
+            if op not in ("ready", "spec"):
+                check(p["role"] == c["role"] and math.isfinite(p["volume"]) and p["volume"] > 0)
+        else:
+            check(p["symbol"] == "XAUUSD" and p["volume"] == 0.01 and p["role"] == c["role"])
+    if op == "spec" and c.get("chain_demo"):
+        check(mt.symbol_select(p["symbol"], True))
+        report = {}
+        tick = quote(mt, p["symbol"], report, True)
+        meta = mt.symbol_info(p["symbol"])
+        check(meta and meta.trade_tick_size > 0)
+        check(abs(1.5 / meta.trade_tick_size-round(1.5 / meta.trade_tick_size)) < 1e-6)
+        losses = [abs(mt.order_calc_profit(kind, p["symbol"], .8, entry,
+                                          entry + sign * 1.5))
+                  for kind,entry,sign in ((mt.ORDER_TYPE_BUY,tick.ask,-1),
+                                          (mt.ORDER_TYPE_SELL,tick.bid,1))]
+        check(all(math.isfinite(x) and x > 0 for x in losses))
+        check(abs(losses[0]-losses[1]) < .005)
+        return dict(state="spec", day=datetime.fromtimestamp(tick.time, timezone.utc).date().isoformat(),
+                    loss=max(losses), tick_size=meta.trade_tick_size,
+                    volume_min=meta.volume_min, volume_step=meta.volume_step, volume_max=meta.volume_max)
+    if op == "ready":
+        empty(mt)
+        check(p["symbol"] and mt.symbol_select(p["symbol"], True))
+        return {"state": "ready"}
+    if op in ("snapshot", "probe"):
+        return dict(
+            login=str(a.login),
+            server=a.server,
+            balance=a.balance,
+            equity=a.equity,
+            currency=a.currency,
+            connected=True,
+        )
+    if op == "status":
+        result = status(mt, p)
+        if c.get("manual_demo"):
+            result.update(balance=a.balance, equity=a.equity)
+        return result
+    check(op in ("check", "open", "close"))
+    close = op == "close"
+    pos = None
+    if close:
+        check(p["role"] == "personal" or (c.get("manual_demo") and p["role"] == "prop"))
+        pos = position(mt, p)
+        if pos is None:
+            return status(mt, p)
+    report = {}
+    try:
+        request = prepare(mt, p, pos, report=report, demo=c.get("manual_demo") is True)
+    except ValueError:
+        if c.get("chain_demo") and op == "check":
+            return dict(state="blocked", stage=report.get("stage","UNKNOWN"),
+                        retcode=report.get("retcode"), **{k:report[k] for k in ("free","required","deficit") if k in report})
+        raise
+    if op == "check":
+        return dict(state="ready", **{k:report[k] for k in ("free","required","deficit","retcode") if k in report})
+    account(mt, c)
+    if close:
+        check(position(mt, p).ticket == pos.ticket)
+    else:
+        empty(mt)
+        check(
+            time.time() < p["deadline"]
+            and abs(account(mt, c).balance - p["balance"]) < 0.005
+        )
+    account(mt, c)
+    sent = time.time_ns() // 1000000
+    response = mt.order_send(request)
+    elapsed = time.time_ns() // 1000000 - sent
+    check(response is not None)
+    record = dict(
+        sent_ms=sent, duration_ms=elapsed, price=float(getattr(response, "price", 0)),
+        code=int(response.retcode),
+        order_id=int(response.order),
+        deal=int(response.deal),
+        volume=float(response.volume),
+    )
+    if response.retcode != mt.TRADE_RETCODE_DONE or response.volume != p["volume"]:
+        return dict(
+            record,
+            state=(
+                "partial"
+                if response.retcode == mt.TRADE_RETCODE_DONE_PARTIAL
+                or (0 < response.volume < p["volume"])
+                else "unconfirmed"
+            ),
+        )
+    if c.get("manual_demo"):
+        return confirm_demo(mt, c, p, request, record, close)
+    try:
+        account(mt, c)
+        if close:
+            return dict(record, **status(mt, p))
+        positions = mt.positions_get()
+        check(positions and len(positions) == 1)
+        deals = mt.history_deals_get(position=positions[0].identifier)
+        check(
+            len(deals) == 1
+            and deals[0].ticket == response.deal
+            and deals[0].order == response.order
+            and deals[0].magic == MAGIC
+            and deals[0].entry == mt.DEAL_ENTRY_IN
+        )
+        record["position"] = int(deals[0].position_id)
+        if p["role"] == "prop":
+            record.update(stop_price=request["sl"], target_price=request["tp"])
+        check(record["position"] > 0 and record["order_id"] > 0)
+        observed = status(mt, dict(p, **record))
+        check(observed["state"] == "open")
+        return dict(record, state="filled", side=p["side"], id=p["id"])
+    except Exception:
+        return dict(record, state="unconfirmed")
+
+
+def run(mt, terminal, c, op, p):
+    try:
+        if c.get("manual_demo"):
+            check(mt.initialize(terminal, timeout=8000, portable=True))
+            return execute(mt, c, op, p)
+        initialized = mt.initialize(
+                terminal,
+                login=int(c["login"]),
+                server=c["server"],
+                password=c["password"],
+                timeout=40000 if op == "probe" else 15000,
+                portable=True,
+            )
+        if op == "probe":
+            if not initialized:
+                code = mt.last_error()[0]
+                return {"failure": "INIT", "code": code if type(code) is int else 0}
+            info = mt.terminal_info()
+            if not info or not info.connected:
+                return {"failure": "TERMINAL_OFFLINE"}
+            a = mt.account_info()
+            if not a:
+                return {"failure": "NO_ACCOUNT"}
+            if str(a.login) != c["login"] or a.server != c["server"]:
+                return {"failure": "IDENTITY_MISMATCH"}
+        check(initialized)
+        return execute(mt, c, op, p)
+    finally:
+        mt.shutdown()
+
+
+if __name__ == "__main__":
+    try:
+        import MetaTrader5 as mt
+    except Exception:
+        sys.exit(3)
+    try:
+        request = json.loads(sys.stdin.buffer.readline(32768))
+    except Exception:
+        sys.exit(4)
+    try:
+        response = run(mt, *request)
+    except ValueError:
+        sys.exit(2)
+    except Exception:
+        sys.exit(6)
+    try:
+        print(json.dumps(response, allow_nan=False), flush=True)
+    except Exception:
+        sys.exit(5)

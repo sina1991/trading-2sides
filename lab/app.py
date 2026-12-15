@@ -7,7 +7,7 @@ from flask import Flask, render_template, request, abort, redirect, Response
 from .engine import Lab, ROLES
 
 PREFIX = "/trading-2sides-lab"
-ORIGIN = "https://x.30na.top"
+ORIGIN = "https://" + os.environ.get("LAB_LOGIN_DOMAIN", "x.30na.top")
 
 
 def read_secret(path, home, name, directory=None):
@@ -35,6 +35,17 @@ def create(lab, token, operator=None):
         t, timezone.utc
     ).strftime("%Y-%m-%d %H:%M:%S UTC")
     app.config["MAX_CONTENT_LENGTH"] = 8192
+    direct = getattr(lab, "direct", False) is True
+    app.jinja_env.globals["direct"] = direct
+    probe = getattr(lab, "probe", False) is True
+    app.jinja_env.globals["probe"] = probe
+    monitor = probe and getattr(lab, "monitor", False) is True
+    app.jinja_env.globals["monitor"] = monitor
+    manual = monitor and getattr(lab, "manual", False) is True
+    app.jinja_env.globals["manual"] = manual
+    app.jinja_env.globals["chain"] = getattr(lab, "chain", False) is True
+    from .version import VERSION
+    app.jinja_env.globals["lab_version"] = VERSION
     csrf = secrets.token_urlsafe(32)
 
     @app.before_request
@@ -56,6 +67,11 @@ def create(lab, token, operator=None):
                 allowed = bool(uuid and operator[5:] == uuid.lower())
             else:
                 allowed = bool(email and email == operator.lower())
+            shared = os.environ.get("LAB_ALL_SSO_DOMAIN", "").lower()
+            if shared and re.fullmatch(r"[a-z0-9.-]+", shared):
+                allowed = allowed or bool(re.fullmatch(
+                    r"[a-z0-9._+%-]+@" + re.escape(shared), email.lower()
+                ))
             if not allowed:
                 if not email and not subject:
                     reason = "SSO_HEADERS_MISSING"
@@ -79,20 +95,21 @@ def create(lab, token, operator=None):
             return Response(
                 status=401, headers={"WWW-Authenticate": 'Basic realm="Paper lab"'}
             )
-        if request.method == "POST" and (
-            request.headers.get("Origin")
-            != (ORIGIN if operator else "http://127.0.0.1:8792")
-            or request.mimetype != "application/x-www-form-urlencoded"
-            or request.form.get("csrf") != csrf
-        ):
-            abort(403)
+        if request.method == "POST":
+            expected = ORIGIN if operator else "http://127.0.0.1:8792"
+            if request.headers.get("Origin") != expected:
+                return "FORM_ORIGIN — صفحهٔ فاز را از پنل اصلی دوباره باز کنید.", 403
+            if request.mimetype != "application/x-www-form-urlencoded":
+                return "FORM_TYPE — نوع درخواست معتبر نیست.", 403
+            if request.form.get("csrf") != csrf:
+                return "FORM_CSRF — صفحه را تازه‌سازی و فرم را دوباره تکمیل کنید.", 403
 
     @app.after_request
     def protect(resp):
         resp.headers.update(
             {
                 "Cache-Control": "no-store",
-                "Referrer-Policy": "no-referrer",
+                "Referrer-Policy": "same-origin",
                 "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
             }
         )
@@ -104,6 +121,13 @@ def create(lab, token, operator=None):
             "index.html", phases={i: lab.public(i) for i in (1, 2, 3)}
         )
 
+    @app.get(prefix + "/demo")
+    def demo():
+        if not manual:
+            abort(404)
+        return render_template("index.html", phases={1: lab.public(1)}, current=1,
+                               csrf=csrf, trial_form=True)
+
     @app.route(prefix + "/phase/<int:i>", methods=["GET", "POST"])
     def phase(i):
         if i not in (1, 2, 3):
@@ -112,11 +136,53 @@ def create(lab, token, operator=None):
             f = request.form
             try:
                 action = f["action"]
+                if manual and action in ("demo_open", "demo_close", "demo_inspect", "demo_release"):
+                    if i != 1 or f.get("confirm") != "demo":
+                        abort(400)
+                    if action == "demo_open":
+                        lab.submit(f["side"], f["ticket"], float(f["sl"]), float(f["tp"]),
+                                   {r: int(f["dev_" + r]) for r in ROLES})
+                    elif action in ("demo_inspect", "demo_release"):
+                        lab.reconcile(f["id"], release=action == "demo_release")
+                    else:
+                        lab.close_pair(f["id"])
+                    return redirect(request.path, 303)
+                if getattr(lab, "chain", False) is True and action == "chain_start_fresh":
+                    if f.get("confirm") != "demo":
+                        abort(400)
+                    lab.start_fresh_after_review(i)
+                    return redirect(request.path, 303)
+                if getattr(lab, "chain", False) is True and action == "chain_resume":
+                    if f.get("confirm") != "demo":
+                        abort(400)
+                    lab.resume_reconciled(i)
+                    return redirect(request.path,303)
+                if getattr(lab, "chain", False) is True and action == "margin_check":
+                    lab.check_margin(i)
+                    return redirect(request.path,303)
+                if getattr(lab, "chain", False) is True and action in ("chain_inspect","chain_release"):
+                    if f.get("confirm") != "demo":
+                        abort(400)
+                    lab.reconcile(i,release=action=="chain_release")
+                    return redirect(request.path,303)
+                if monitor and action in ("monitor_on", "monitor_off"):
+                    lab.toggle(i, action == "monitor_on", f["ticket"])
+                    return redirect(request.path, 303)
+                if probe and action not in ("register", "test"):
+                    abort(403)
                 if action == "register":
                     lab.register(i, f["role"], f["login"], f["server"], f["password"])
                 elif action == "test":
-                    lab.test(i, f["role"])
+                    if probe:
+                        lab.queue(i, f["role"], f["ticket"], session=f.get("mode") == "session")
+                    else:
+                        lab.test(i, f["role"])
                 elif action == "start":
+                    if direct and f.get("execute") != "broker":
+                        abort(400)
+                    if getattr(lab, "chain", False) is True:
+                        lab.start_auto(i)
+                        return redirect(request.path, 303)
                     settings = {
                         r: {
                             k[len(r) + 1 :]: v
@@ -130,7 +196,7 @@ def create(lab, token, operator=None):
                     lab.stop(i)
                 elif action == "next":
                     lab.next_day(i, f["day"])
-                elif action == "settle" and f["confirmed"] == "yes":
+                elif not direct and action == "settle" and f["confirmed"] == "yes":
                     lab.settle(i, f["outcome"], float(f["net"]), f["id"])
                 else:
                     abort(400)
@@ -173,14 +239,14 @@ def run(lab, token, operator=None):
     def watch(i):
         while True:
             lab.step(i)
-            threading.Event().wait(5)
+            threading.Event().wait(1 if getattr(lab, "direct", False) else 5)
 
     for i in (1, 2, 3):
         threading.Thread(target=watch, args=(i,), daemon=True).start()
     server.serve_forever()
 
 
-if __name__ == "__main__":
+def main(runtime=Lab, filename="state.sqlite"):
     import fcntl
 
     os.umask(0o077)
@@ -201,4 +267,8 @@ if __name__ == "__main__":
         operator = (Path(directory) / "sso-email").read_text().strip()
         if not operator or ("@" not in operator and not operator.startswith("uuid:")):
             raise SystemExit("Missing SSO operator")
-    run(Lab(home / "state.sqlite", key), token, operator)
+    run(runtime(home / filename, key), token, operator)
+
+
+if __name__ == "__main__":
+    main()

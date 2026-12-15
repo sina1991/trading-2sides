@@ -43,3 +43,28 @@ for direction in (1, -1):
     data["candles"][-1]["is_open"] = True
     assert signal(data, 600) is None
 print("PASS hprtest", HPR_SHA)
+
+# Compare the standalone input directly against the pinned HPR detector.
+from lab import immediate
+from datetime import datetime, timezone
+from random import Random
+
+rng = Random(23)
+counts = {None:0, "BUY":0, "SELL":0}
+for _ in range(2500):
+    bars = []
+    rows = []
+    for stamp in (420,480,540):
+        low = rng.randrange(90,110)
+        high = low + rng.randrange(0,11)
+        bar = spike.Candle(stamp,rng.randint(low,high),high,low,rng.randint(low,high))
+        bars.append(bar)
+        row = asdict(bar)
+        row["openTime"] = datetime.fromtimestamp(row.pop("time"),timezone.utc).isoformat()
+        rows.append(dict(row,isOpen=False))
+    payload = immediate.build(rows,600)
+    expected = signal(dict(payload,events=spike.scan(bars)["events"]),600)
+    counts[expected[1] if expected else None] += 1
+    assert signal(payload,600) == expected
+assert all(counts.values())
+print("PASS standalone Immediate", counts)

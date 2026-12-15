@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+[[ ! -e /etc/systemd/system/twosides-lab.service.d/59-demo-test.conf ]] || { echo "Demo test installed. Inspect both terminals first."; exit 1; }
 cd "$(dirname "$0")/.."
 app=/opt/twosides-lab
 conf=/etc/twosides-lab
@@ -15,7 +16,7 @@ if systemctl is-active --quiet twosides-lab; then
  echo "Already active. No restart or changes."; exit 0
 fi
 if [[ -n $(ss -H -lnt 'sport = :8792') ]]; then echo "Port 8792 busy"; exit 1; fi
-if [[ ! -s $conf/vault && -e $home/.local/state/twosides-lab/state.sqlite ]]; then
+if [[ ! -s $conf/vault && ( -e $home/.local/state/twosides-lab/state.sqlite || -e $home/.local/state/twosides-lab/direct.sqlite ) ]]; then
  echo "Restore the existing vault key first"; exit 1
 fi
 umask 022
@@ -67,5 +68,5 @@ PY
 for path in Prop/terminal64.exe Personal/terminal64.exe Python311/python.exe; do
  if [[ -f $home/.wine/drive_c/$path ]]; then echo "FOUND $path"; else echo "MISSING $path"; fi
 done
-[[ -s $conf/hpr.env ]] || echo "HPR not configured. Do not start a phase."
+[[ -s $conf/hpr.env || -f $unit.d/50-headless.conf ]] || echo "HPR not configured. Do not start a phase."
 free -h

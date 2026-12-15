@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Upgrade only the existing private lab. Do not restart the simulator or MT5.
 set -euo pipefail
+[[ ! -e /etc/systemd/system/twosides-lab.service.d/59-demo-test.conf ]] || { echo "Demo test installed. Inspect both terminals first."; exit 1; }
 cd "$(dirname "$0")/.."
 [[ $EUID == 0 ]] || { echo "Run using sudo"; exit 1; }
 exec 9>/run/lock/30na-login-install.lock
@@ -15,6 +16,7 @@ nginx -t
 getent group www-data >/dev/null
 "$app/venv/bin/python" -m unittest discover -s tests -p test_lab.py
 "$app/venv/bin/python" -m unittest discover -s tests -p test_gateway_lab.py
+domain=$(python3 -I -B scripts/register_login.py --domain)
 case "${1:-}" in
   --select-operator)
     read -r -p "Your own verified SSO email or Keycloak UUID: " identity
@@ -28,7 +30,7 @@ from pathlib import Path
 import os,re
 os.umask(0o077)
 data=dict(line.split('=',1) for line in Path('/etc/30na-login/local/installation').read_text().splitlines() if '=' in line)
-if data.get('domain')!='x.30na.top' or not re.fullmatch(r'[a-zA-Z0-9._+%-]+@[a-zA-Z0-9.-]+',data.get('operator','')):
+if not re.fullmatch(r'[a-zA-Z0-9._+%-]+@[a-zA-Z0-9.-]+',data.get('operator','')):
     raise SystemExit('Missing or invalid shared login operator')
 path=Path('/etc/twosides-lab/sso-email')
 choice=os.environ['LAB_SELECTION'].strip()
@@ -48,16 +50,18 @@ PY
 install -d -m755 "$unit.d"
 printf '%s\n' 'd /run/twosides-lab 2710 twosides-demo www-data -' >/etc/tmpfiles.d/twosides-lab.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/twosides-lab.conf
-cat >"$unit.d/40-sso.conf" <<'UNIT'
+cat >"$unit.d/40-sso.conf" <<UNIT
 [Unit]
 After=systemd-tmpfiles-setup.service
 [Service]
 Environment=LAB_SHARED_LOGIN=1
+Environment=LAB_LOGIN_DOMAIN=$domain
 LoadCredential=sso-email:/etc/twosides-lab/sso-email
 ReadWritePaths=/run/twosides-lab
 UNIT
 systemd-analyze verify "$unit"
-install -m644 lab/app.py "$app/lab/app.py"
+install -m644 lab/*.py "$app/lab/"
+install -m644 scripts/lab-launch.py "$app/"
 install -m644 lab/templates/denied.html lab/templates/index.html "$app/lab/templates/"
 systemctl daemon-reload
 systemctl restart twosides-lab

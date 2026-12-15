@@ -1,6 +1,6 @@
 <!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-{% if not current %}<meta http-equiv="refresh" content="15">{% endif %}
-<title>Two Sides | آزمایش فازها</title>
+{% if chain and current and (phases[current].status in ('armed','paired','day_limit','review') or (phases[current].status=='setup' and phases[current].preparing)) %}<meta http-equiv=refresh content=10>{% elif monitor and not trial_form and current and (phases[current].monitoring or phases[current].polling) %}<meta http-equiv="refresh" content="5">{% elif probe and current and phases[current].testing %}<meta http-equiv="refresh" content="3">{% elif not current %}<meta http-equiv="refresh" content="15">{% endif %}
+<title>Two Sides | مدیریت فازها</title>
 <style>
 *{box-sizing:border-box}body{max-width:1060px;margin:3vw auto;padding:14px;background:#0b1524;color:#edf4ff;font:15px/1.9 Tahoma,sans-serif}
 nav,.grid,form,header{display:flex;flex-wrap:wrap;gap:12px;align-items:center}header{justify-content:space-between}
@@ -8,43 +8,82 @@ article,fieldset{min-width:0;flex:1 1 310px;background:#142337;border:1px solid 
 label{flex:1 1 130px;min-width:0}input,select{width:100%;direction:ltr;background:#091828;color:inherit;border:1px solid #456080}
 button,a,input,select{padding:9px;border-radius:9px;font:inherit}button,a{background:#204259;color:#ecfaff;border:none;cursor:pointer;text-decoration:none}
 .active,button{background:#6ce3c6;color:#10273a}button.stop{background:#ffa495}form{margin:12px 0}
-section{margin:26px 0;border-top:1px solid #334661}p,small,summary{color:#b4cadf}b{color:#78e6d0}bdi{overflow-wrap:anywhere}input[type=checkbox]{width:auto}h2,h3{margin:10px 0}details{margin-top:14px}
+.grid{gap:16px}article{box-shadow:0 6px 20px #0002}section{margin:26px 0;border-top:1px solid #334661}table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid #334661;text-align:center}p,small,summary{color:#b4cadf}b{color:#78e6d0}bdi{overflow-wrap:anywhere}input[type=checkbox]{width:auto}h2,h3{margin:10px 0}details{margin-top:14px}
 </style>
 {% macro hidden(action,role='') %}<input type=hidden name=csrf value="{{csrf}}"><input type=hidden name=action value="{{action}}"><input type=hidden name=role value="{{role}}">{% endmacro %}
-{% set labels={'setup':'آماده‌سازی','armed':'منتظر سیگنال','paired':'جفت آزمایشی باز','day_limit':'توقف تا روز بعد','review':'توقف برای بررسی','ended':'پایان فاز','passed':'پاس شد','exhausted':'اتمام موجودی شخصی'} %}
-<header><strong dir=ltr>TWO SIDES / PAPER LAB</strong><small>MT5 فقط خواندنی · بدون ارسال سفارش</small></header>
+{% set labels={'setup':'آماده‌سازی','armed':'منتظر سیگنال','paired':'جفت باز','day_limit':'توقف تا روز بعد','review':'توقف برای بررسی','ended':'پایان فاز','passed':'پاس شد','exhausted':'اتمام موجودی شخصی'} %}
+{% if manual %}<header><strong>MT5 · آزمون دستی دمو</strong><strong>ارسال سفارش دمو از فاز اول فعال است</strong></header>
+{% elif probe %}<header><strong dir=ltr>TWO SIDES / MT5</strong><strong>فقط ثبت حساب و تست اتصال · ارسال سفارش غیرفعال است</strong></header>
+<p>اتصال موفق فقط هویت حساب و دریافت موجودی را تأیید می‌کند. مجوز معامله بررسی نمی‌شود. هر فاز به دو ترمینال مستقل تنظیم‌شده روی VPS نیاز دارد.</p>
+{% elif chain %}<header><strong>MT5 · زنجیرهٔ سه فاز دمو</strong><strong>شروع هر فاز با اقدام صریح شما</strong></header>
+<p>هدف فازها ۸٪، ۵٪ و ۶٪ · حداکثر پنج جفت · دو باخت روزانه · ورود معکوس پراپ و خروج تابع پراپ. فقط حساب‌های MetaQuotes-Demo مجازند.</p>
+{% elif direct %}<header><strong dir=ltr>TWO SIDES / MT5</strong><strong style="color:#ffb59a">اجرای مستقیم سفارش نزد بروکر</strong></header>
+<p>شروع فاز به سیستم اجازه می‌دهد با هر سیگنال معتبر تا سقف پنج جفت معامله کند. حساب شخصی بدون SL و TP باز می‌شود. در قطعی یا توقف برنامه ممکن است پوزیشن شخصی باز بماند. وضعیت هر دو ترمینال را کنترل کنید.</p>
+{% else %}<header><strong dir=ltr>TWO SIDES / PAPER LAB</strong><small>MT5 فقط خواندنی · بدون ارسال سفارش</small></header>{% endif %}
+<p dir=ltr>MT5 Lab {{lab_version}}</p>
 <h1>{{'فاز '+current|string if current else 'نمای کلی حساب‌ها'}}</h1>
 <nav><a class="{{'active' if not current}}" href="{{url_for('overview')}}">Overview</a>{% for n in [1,2,3] %}<a class="{{'active' if current==n}}" href="{{url_for('phase',i=n)}}">فاز {{n}}</a>{% endfor %}</nav>
+{% if not current %}
+<p>سه فاز مستقل با هدف‌های ۸٪، ۵٪ و ۶٪. ثبت حساب یا پایان یک فاز، فاز بعد را شروع نمی‌کند.</p>
+{% endif %}
 {% for i,s in phases.items() %}
 <section><header><h2>فاز {{i}} · {{labels.get(s.status,s.status)}}</h2><b>هدف {{[8,5,6][i-1]}}٪ · جفت {{s.count}} از ۵</b></header>
+{% if monitor and s.status=='setup' %}
+<p>پایش خودکار دو حساب · {{'فعال' if s.monitoring else 'متوقف'}}{% if not manual %} · فقط خواندن موجودی · بدون سفارش{% endif %}</p>
+{% if s.monitoring %}<small>بررسی هر حساب ۱۵ ثانیه پس از پاسخ موفق · هنگام قطع ارتباط فاصله بیشتر می‌شود. بازیابی پایش بعد از راه‌اندازی مجدد فعال است.</small>{% endif %}
+{% set t=s.get('trial',{}) %}
+{% set locked=t.state in ('requested','sending','closing','paired','review') %}
+{% if manual and i==1 and current %}{% include 'manual.html' %}{% endif %}
+{% if current and not trial_form and not locked and not s.testing and s.accounts|length==2 and (s.monitoring or not s.polling) %}
+<form method=post>{{hidden('monitor_off' if s.monitoring else 'monitor_on')}}<input type=hidden name=ticket value="{{s.ticket}}"><button>{{'توقف پایش خودکار' if s.monitoring else 'فعال‌سازی پایش دائمی دو حساب'}}</button></form>
+{% elif s.polling and not s.monitoring %}<p>در انتظار پایان بررسی جاری</p>{% endif %}
+{% endif %}
+{% if chain %}{% include 'chain.html' %}{% endif %}
+{% if s.testing %}<p>تست اتصال در حال اجراست. نتیجه خودکار نمایش داده می‌شود.</p>{% endif %}
+{% if direct and s.status=='review' %}<p style="color:#ffb59a">سفارش جدید مسدود شد. ممکن است پوزیشن باز وجود داشته باشد. هر دو حساب و تاریخچه را در MT5 بررسی کنید.</p>{% endif %}
+{% if s.exit_only and s.status=='paired' %}<p>ورود جدید مسدود است. فقط وضعیت خروج جفت پیگیری می‌شود. هر دو ترمینال را بررسی کنید.</p>{% endif %}
 {% if s.reason %}<strong>{{s.reason}}</strong>{% endif %}
-{% if s.target %}<p>هدف پراپ {{s.target}} · تغییر آزمایشی پراپ {{s.pnl}} · شخصی {{s.personal_pnl}} · روز {{s.day}} · باخت امروز {{s.losses}}</p>{% endif %}
+{% if s.target %}<p>هدف پراپ {{s.target}} · تغییر پراپ {{s.pnl}} · شخصی {{s.personal_pnl}} · روز {{s.day}} · باخت امروز {{s.losses}}</p>{% endif %}
+{% if not current %}
+<p><a href="{{url_for('phase',i=i)}}">مدیریت حساب‌ها و تنظیمات فاز {{i}}</a>
+{% if not chain %} · پایش {{'فعال' if s.monitoring else 'متوقف'}}{% endif %} · اتصال {{s.quotes.values()|selectattr('connected')|list|length}} از ۲</p>
+{% if s.target %}<p>هدف موجودی پراپ {{s.target}} · سود باقی‌مانده {{s.target - s.quotes.get('prop',{}).get('balance',s.base|default(0))}}</p>{% endif %}
+{% endif %}
 <div class=grid>
 {% for role,name in [('prop','پراپ'),('personal','شخصی')] %}
-{% set a=s.accounts.get(role) %}{% set q=s.quotes.get(role) %}
-<article><header><h3>{{name}}</h3><b>{{'متصل' if q and q.connected else 'قطع یا منقضی' if q else 'تست نشده' if a else 'ثبت نشده'}}</b></header>
+{% set a=s.accounts.get(role) %}{% set q=none if s.testing==role else s.quotes.get(role) %}
+<article{% if monitor and s.monitoring %} data-monitor="{{role}}" data-samples="{{ q.samples if q and q.connected else 0 }}" data-checked="{{q.checked|int if q else 0}}"{% endif %}>{% if direct and role=="personal" %}<small>ورود معکوس و خروج تابع پراپ · بدون حد مستقل</small>{% endif %}<header><h3>{{name}}</h3><b>{{'در حال بررسی' if s.testing==role else 'متصل' if q and q.connected else 'قطع یا منقضی' if q else 'تست نشده' if a else 'ثبت نشده'}}</b></header>
 {% if a %}<bdi dir=ltr>{{a.number}} · {{a.server}}</bdi>{% endif %}
 {% if q %}<p>بررسی · {{q.checked|utc}}</p>{% endif %}
-{% if q and q.connected %}<p>{{q.kind}} · اتصال از {{q.since|utc}}</p>بالانس <b>{{q.balance}}</b> · اکوییتی <b>{{q.equity}}</b> {{q.currency}}{% endif %}
-{% if current %}
+{% if probe and q and q.diagnostic %}<p>کد خطای اتصال <bdi dir=ltr>{{q.diagnostic}}</bdi></p>{% endif %}
+{% if probe and not (q and q.connected) %}<p>موجودی (Balance) — · اکوییتی (Equity) —</p>{% endif %}
+{% if q and q.connected and q.session %}<small>نشست فعال تأیید شد · رمز ذخیره‌شده بررسی نشد</small>{% endif %}{% if q and q.connected %}<p>{% if not direct %}{{q.kind}} ·{% endif %} اتصال از {{q.since|utc}}</p>موجودی (Balance) <b dir=ltr>{{ "%.2f"|format(q.balance) }} {{q.currency}}</b> · اکوییتی (Equity) <b dir=ltr>{{ "%.2f"|format(q.equity) }} {{q.currency}}</b>{% endif %}
+{% if direct and role in s.pair %}{% set order=s.pair[role] %}<p dir=ltr>{{order.intent.symbol}} · {{order.intent.side}} · {{order.intent.volume}} · {{order.result|default("pending")}}</p>{% if order.open %}<small>سفارش {{order.open.order_id}} · کد {{order.open.code}} · حجم گزارش‌شده {{order.open.volume}}{% if order.open.reason %} · علت تأیید نشدن {{order.open.reason}}{% endif %}</small>{% endif %}{% if order.receipt %}<p dir=ltr>Position {{order.receipt.position}}{% if role=="prop" %} · SL {{order.receipt.stop_price}} · TP {{order.receipt.target_price}}{% endif %}</p>{% endif %}{% endif %}
+{% if s.monitoring %}
+{% if role in s.monitor_holds|default({}) %}<p>تلاش خودکار متوقف شد · {{s.monitor_holds[role]}} · پس از بررسی، پایش را متوقف و دوباره فعال کنید.</p>
+{% elif role in s.polling %}<small>در حال دریافت اطلاعات بروکر</small>{% endif %}
+{% if monitor and q and q.connected %}<p>خواندن موفق پیاپی {{q.samples}}</p>{% endif %}
+{% endif %}
+{% if current and not trial_form and not s.testing and (chain or not s.monitoring) and not s.polling %}
 {% if s.status=='setup' %}<details {{'open' if not a}}><summary>{{'جایگزینی حساب' if a else 'ثبت حساب'}}</summary>
-<form method=post autocomplete=off>{{hidden('register',role)}}<label>شماره حساب<input name=login inputmode=numeric required></label><label>سرور بروکر<input name=server required></label><label>رمز Investor<input type=password name=password autocomplete=new-password required></label><button>ثبت حساب</button></form></details>{% endif %}
-{% if a %}<form method=post>{{hidden('test',role)}}<button>تست اتصال {{name}}</button></form>{% endif %}
-{% if role in s.pair %}{% set x=s.pair[role] %}<p>آزمایشی · {{x.intent.side}} · {{x.intent.volume}} لات · {{x.result}}</p>SL {{x.intent.sl}} · TP {{x.intent.tp}}{% endif %}
+<form method=post autocomplete=off>{{hidden('register',role)}}<label>شماره حساب<input name=login inputmode=numeric required></label><label>سرور بروکر<input name=server required></label><label>{{"رمز معاملاتی MT5" if direct else "رمز Investor"}}<input type=password name=password autocomplete=new-password required></label><button>ثبت حساب</button></form></details>{% endif %}
+{% if not chain and a and (not direct or s.status=='setup') %}<form method=post>{{hidden('test',role)}}{% if probe %}<input type=hidden name=ticket value="{{s.ticket}}">{% endif %}<button>تست اتصال {{name}}</button>{% if probe %}<button name=mode value=session>خواندن موجودی از ترمینال باز</button>{% endif %}</form>{% endif %}
+{% if not direct and role in s.pair %}{% set x=s.pair[role] %}<p>{{x.intent.side}} · {{x.intent.volume}} لات · {{x.result}}</p>SL {{x.intent.sl}} · TP {{x.intent.tp}}{% endif %}
 {% endif %}</article>{% endfor %}</div>
 {% if current %}
-{% if s.status=='setup' %}
-<h3>تنظیمات اجرای آزمایشی</h3><p>هر دو اتصال را قبل از شروع تست کنید. مبالغ برحسب ارز همان حساب است. TP پراپ تا هدف فاز محاسبه می‌شود.</p>
+{% if s.status=='setup' and not probe %}
+<h3>{{'شروع خودکار طبق معماری شبیه‌ساز' if chain else 'تنظیمات اجرای فاز'}}</h3><p>هدف سود {{[8,5,6][i-1]}}٪ از موجودی شروع همین فاز محاسبه می‌شود. سود هدف پس از هر باخت به‌روز می‌شود. روز بروکر در شروع خودکار تعیین می‌شود.</p><p>اتصال و آمادگی حساب‌ها پیش از شروع بررسی می‌شود. مبالغ برحسب ارز همان حساب است. TP پراپ تا هدف فاز محاسبه می‌شود.</p>
 <form method=post>{{hidden('start')}}
+{% if not chain %}
 {% for role,name in [('prop','پراپ'),('personal','شخصی')] %}
 <fieldset><legend>{{name}}</legend>
 {% for k,label in [('symbol','نماد'),('volume','حجم لات'),('sl','حد ضرر مبلغی'),('tp','حد سود مبلغی'),('deviation','انحراف مجاز به پوینت')] %}
-{% if k!='tp' or role=='personal' %}<label>{{label}}<input required name="{{role}}_{{k}}" {% if k!='symbol' %}type=number min=0 step="{{'1' if k=='deviation' else 'any'}}"{% endif %}></label>{% endif %}{% endfor %}</fieldset>{% endfor %}
-<label>روز بروکر<input name=day type=date required></label><button>شروع فاز آزمایشی</button></form>
+{% if (k!='tp' or role=='personal') and not (direct and role=='personal' and k in ['sl','tp']) %}<label>{{label}}<input required name="{{role}}_{{k}}" {% if k!='symbol' %}type=number min=0 step="{{'1' if k=='deviation' else 'any'}}"{% endif %}></label>{% endif %}{% endfor %}</fieldset>{% endfor %}
+<label>روز بروکر<input name=day type=date required></label>{% else %}<p>مقادیر از معماری شبیه‌ساز و مشخصات بروکر محاسبه می‌شوند. تاریخ و تغییر روز خودکار است.</p>{% endif %}{% if direct %}<button class=stop name=execute value=broker>شروع فاز و ارسال خودکار سفارش به بروکر</button>{% else %}<button>شروع فاز آزمایشی</button>{% endif %}</form>
 {% endif %}
 {% if s.status in ['armed','paired','day_limit'] %}<form method=post>{{hidden('stop')}}<button class=stop>توقف و ارجاع به بررسی</button><a href="{{url_for('phase',i=i)}}">تازه‌سازی</a></form>{% endif %}
-{% if s.status in ['armed','day_limit'] %}<form method=post>{{hidden('next')}}<label>تأیید شروع روز بعد بروکر<input type=date name=day required></label><button>ثبت روز جدید</button></form>{% endif %}
-{% if s.status=='paired' %}
+{% if not chain and s.status in ['armed','day_limit'] %}<form method=post>{{hidden('next')}}<label>تأیید شروع روز بعد بروکر<input type=date name=day required></label><button>ثبت روز جدید</button></form>{% endif %}
+{% if not direct and s.status=='paired' %}
 <form method=post>{{hidden('settle')}}<input type=hidden name=id value="{{s.pair.prop.intent.id}}">
 <label>خروج پراپ<select name=outcome required><option value="">انتخاب</option><option>W</option><option>L</option></select></label>
 <label>تغییر خالص شخصی با علامت<input name=net type=number step=.01 required></label>

@@ -1,0 +1,66 @@
+<article>
+<h3>وضعیت پروژه و زنجیرهٔ فاز {{i}}</h3>
+<p>مسیر ثبت‌شده <bdi>{{s.path or 'هنوز معامله‌ای بسته نشده'}}</bdi> · روز بروکر {{s.day or 'در شروع خودکار تعیین می‌شود'}}</p>
+{% if s.status=='day_limit' %}<strong>دو باخت امروز ثبت شده است. ورود بعدی پس از تغییر روز بروکر خودکار فعال می‌شود.</strong>
+{% elif s.status=='armed' and s.feed_wait %}<strong>در انتظار دادهٔ تازهٔ M1 · {{s.feed_wait.code}} · تلاش بعدی {{s.feed_wait.retry_at|utc}}</strong>
+{% elif s.status=='armed' %}<strong>در انتظار سیگنال تازهٔ Immediate برای پوزیشن {{s.next_position}} از ۵</strong>
+{% elif s.status=='paired' %}<strong>جفت شمارهٔ {{s.count}} باز است؛ خروج شخصی تابع بسته‌شدن پراپ است.</strong>
+{% elif s.status=='review' %}<strong>بازیابی اتصال و بررسی حساب‌ها خودکار است. ورود متوقف است.  نتیجهٔ بررسی بروکر را در پایین ببینید.</strong>{% endif %}
+<p>حجم پراپ {{s.policy.prop_volume}} · حجم شخصی {{s.policy.personal_volume}} · فاصلهٔ SL {{s.policy.distance}} دلار قیمت · هدف {{s.policy.target_percent}}٪</p>
+{% if s.target %}<p>بالانس شروع {{s.base}} · هدف {{s.target}} · TP موردنیاز بعدی {{s.required_tp}} USD · خالص پروژه با هزینه و سهم پرداختی فرضی {{s.project_net}} USD</p>{% endif %}
+<table><thead><tr><th>جفت</th><th>نتیجه</th><th>روز</th><th>پراپ USD</th><th>شخصی USD</th></tr></thead><tbody>
+{% for n in range(1,6) %}{% set row=s.chain_rows[n-1] if s.chain_rows|length>=n else none %}
+<tr><td>{{n}}</td><td>{{'اختلاف بالانس ثبت‌شده؛ شخصی ارسال نشد' if row and row.operator_adjustment else 'پراپ بسته شد؛ شخصی ارسال نشد' if row and row.incomplete else 'استاپ' if row and row.result=='L' else 'هدف سود' if row else 'باز / در حال اجرا' if s.status=='paired' and s.count==n else 'بررسی نامشخص' if s.status=='review' and s.count==n else 'در انتظار'}}</td><td>{{row.day if row else '—'}}</td><td>{{row.prop_net if row else '—'}}</td><td>{{row.personal_net if row else '—'}}</td></tr>
+{% endfor %}</tbody></table>
+{% if s.preflights %}{% for role,result in s.preflights.items() %}<p><bdi>{{role}} · {{result.state}} {{ "مارجین ناکافی" if result.retcode==10019 }} · {{result.stage|default('—')}} · retcode {{result.retcode|default('—')}}</bdi></p>{% endfor %}{% endif %}
+{% if s.inspection %}<p>بررسی {{s.inspection.checked|utc}} · {{'هر دو حساب خالی‌اند' if s.inspection.empty else 'خالی بودن حساب‌ها تأیید نشد'}}</p>
+{% for role,row in s.inspection.accounts.items() %}<p>{{role}} · {{row.state}} {{row.diagnostic|default("")}} · معلق {{row.pending|default('—')}}{% for x in row.positions|default([]) %}<br><bdi>{{x.symbol}} {{x.side}} {{x.volume}} · Entry {{x.price}} · SL {{x.sl}} · TP {{x.tp}} · P/L {{x.pnl}}</bdi>{% endfor %}</p>{% endfor %}{% endif %}
+{% if s.archived_count %}<p>زنجیره‌های بایگانی‌شده {{s.archived_count}}</p>{% endif %}
+{% if current and (s.status in ('armed','day_limit') or (s.status=='review' and s.inspection and s.inspection.empty)) %}
+<form method=post>{{hidden('chain_start_fresh')}}<button name=confirm value=demo>قطع زنجیره و شروع از اول</button></form>
+{% endif %}
+{% if current and s.status=='review' %}
+<form method=post>{{hidden('chain_inspect')}}<button name=confirm value=demo>بررسی واقعی هر دو حساب</button></form>
+{% if s.inspection and s.inspection.empty and not s.pair and s.closed and ((s.closed[-1].incomplete and s.resume_reconciled) or s.resume_restart) %}
+{% if s.resume_restart %}<p>دفتر زنجیره حفظ شده است. ادامه پس از تطبیق دوبارهٔ موجودی هر دو سمت، ورود خودکار را مجاز می‌کند.</p>{% elif s.closed[-1].operator_adjustment %}<p>کاهش بالانس با مبلغ حد ضرر ثبت‌شده برابر بود و خودکار در دفتر منظور شد. علت خروج از تاریخچه تأیید نشده است.</p>{% else %}<p>نتیجهٔ پراپ از تاریخچه تأیید و در شمارندهٔ زنجیره و باخت روزانه ثبت شد. حساب شخصی وارد نشده است.</p>{% endif %}
+<form method=post>{{hidden('chain_resume')}}<button name=confirm value=demo>شروع زنجیره با حفظ نتیجهٔ ثبت‌شده</button></form>
+{% endif %}
+{% if s.inspection and s.inspection.empty and not s.pair and not s.closed %}
+<form method=post>{{hidden('chain_release')}}<label><input required type=checkbox name=confirm value=demo>بازگشت به آماده‌سازی پس از بررسی دوبارهٔ حساب‌ها</label><button>رفع توقف پیش از ورود</button></form>
+{% endif %}{% endif %}
+{% if s.recovery_error %}<p>تطبیق تاریخچه هنوز تأیید نشده است. <bdi>{{s.recovery_error}}</bdi></p>{% endif %}
+{% if s.status=='setup' and not s.binding_error and s.margin_report and not s.margin_report.ok and current %}<form method=post>{{hidden('margin_check')}}<button>آماده‌سازی دوبارهٔ حساب‌ها</button></form>{% endif %}
+{% if s.preview %}<p>برآورد شروع با موجودی {{s.preview.balance}} · هدف {{s.preview.goal}} · TP اولیه {{s.preview.tp}} USD</p>{% endif %}
+{% if s.status=='setup' and not s.binding_error and not s.margin_report and s.accounts|length==2 %}<p>بررسی خودکار حساب‌ها در انتظار تکمیل است.</p>{% endif %}
+{% if s.margin_report and s.status=='setup' %}
+<h4>بررسی خودکار آمادگی حساب‌ها · {{s.margin_report.checked|utc}} · {{'موفق' if s.margin_report.ok else 'شروع مسدود است'}}</h4>
+{% if s.margin_report.loss %}<p>زیان برآوردی پراپ در SL برابر {{s.margin_report.loss}} USD</p>{% endif %}
+{% for x in s.margin_report.rows %}
+<p><bdi>{{x.role}} {{x.side}} {{x.volume}} · {{x.state}} {{x.stage}} {{x.retcode}} {{x.diagnostic}}</bdi>
+{% if x.diagnostic=='DEMO_PIN_MISMATCH' %}شمارهٔ حساب ثبت‌شده با حساب مجاز این نقش در سرور متفاوت است.{% endif %}
+{% if x.retcode==10019 %}<strong>مارجین کافی نیست</strong>{% endif %}
+{% if x.required is defined %} · لازم (تخمینی) {{x.required}} · آزاد {{x.free}} · کسری {{x.deficit}} USD{% endif %}</p>
+{% endfor %}{% endif %}
+</article>
+{% if s.binding_error %}<p role="alert">اتصال حساب جدید تأیید نشد. شروع متوقف است. شماره، رمز، نشست قبلی و خالی بودن حساب‌ها را بررسی و دوباره ثبت کنید. <bdi>{{s.binding_error.role}} · {{s.binding_error.code}}</bdi></p>{% endif %}
+{% if s.status=='setup' %}<p>تعویض نشست مستلزم حساب دموی دلاری بدون پوزیشن و سفارش معلق است. تغییر شمارهٔ مجاز فاز اول به تأیید مدیر سرور نیاز دارد.</p>{% endif %}
+{% if s.target %}<p>نتیجهٔ امروز {{s.day_pnl}} USD · باخت امروز {{s.losses}} از ۲ · زیان پیش‌بینی‌شدهٔ پراپ در حد ضرر {{s.settings.prop.sl}} USD</p>{% endif %}
+{% set pair=s.pair or (s.closed[-1] if s.closed else {}) %}
+{% if pair %}
+<article><h3>{{'اجرای جاری' if s.pair else 'آخرین اجرا'}}</h3>
+{% for r,name in [('prop','پراپ'),('personal','شخصی')] %}
+{% set leg=pair.get(r,{}) %}{% set a=leg.get('open',{}) %}{% set q=leg.get('observation',leg.get('recovery',{})) %}
+<p>{{name}} · <bdi>{{leg.result|default('—')}} {{a.reason}} {{a.evidence}}</bdi>
+{% if a.sent_ms %} · ارسال {{(a.sent_ms/1000)|utc}}{% endif %}
+· پاسخ {{a.duration_ms|default('—')}} ms · تأیید {{a.confirm_ms|default('—')}} ms · ورود {{a.price|default('—')}} · خروج {{q.exit_price|default('—')}} · نتیجه {{q.net|default(q.floating|default('—'))}} USD
+{% if q.reason %} · علت خروج {{q.reason}}{% endif %}</p>
+{% endfor %}
+{% set a=pair.get('prop',{}).get('open',{}) %}{% set b=pair.get('personal',{}).get('open',{}) %}
+{% if a.sent_ms and b.sent_ms %}<p>فاصلهٔ ارسال {{b.sent_ms-a.sent_ms}} ms{% if a.entry_ms and b.entry_ms %} · فاصلهٔ اجرای بروکر {{b.entry_ms-a.entry_ms}} ms{% endif %}{% if a.price and b.price %} · اختلاف قیمت {{(b.price-a.price)|round(5)}}{% endif %}</p>{% endif %}
+{% set x=pair.get('prop',{}).get('observation',{}) %}{% set y=pair.get('personal',{}).get('observation',{}) %}
+{% if x.closed_at and y.closed_at %}<p>فاصلهٔ خروج {{y.closed_at-x.closed_at}} ms</p>{% endif %}
+</article>{% endif %}
+{% if s.recovery_error=='ORDER_HISTORY_MISSING' %}<p>تاریخچهٔ شمارهٔ سفارش هنوز در دسترس نیست. بررسی خودکار تکرار می‌شود. از ثبت دوبارهٔ سفارش خودداری کنید.</p>{% endif %}
+{% if s.recovery_error and s.history_probe %}
+{% for method, result in s.history_probe.items() %}<p><bdi>{{method}} · {{result.count if result.count is not none else 'MT5 error'}} {{result.code|default('')}}</bdi></p>{% endfor %}
+{% endif %}
