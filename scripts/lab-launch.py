@@ -62,7 +62,7 @@ def main():
         for role in ("Prop", "Personal"):
             os.environ.setdefault(f"MT5_{phase}_{role.upper()}",
                                   f"C:\\Phase{phase}{role}\\terminal64.exe")
-    entry = {"probe": "lab.probe", "direct": "lab.direct", "chain": "lab.chain", "paper": "lab.app"}
+    entry = {"probe": "lab.probe", "direct": "lab.direct", "chain": "lab.chain", "ea": "lab.ea_chain", "paper": "lab.app"}
     os.execv(
         sys.executable,
         [

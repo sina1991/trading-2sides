@@ -74,7 +74,7 @@ for role,line in zip(("PROP","PERSONAL"),rows):
     if name!=role or result.get("open_count")!=0 or result.get("pending_count")!=0:
         sys.exit("Accounts not confirmed empty")
 '
-if grep -azFxq lab.chain "/proc/$pid/cmdline"; then
+if grep -azExq 'lab[.](chain|ea_chain)' "/proc/$pid/cmdline"; then
     "$app/venv/bin/python" -I - <<'PYGUARD'
 import runpy,time
 read = runpy.run_path("scripts/rebind-demo.py")["read_states"]

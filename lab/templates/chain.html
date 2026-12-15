@@ -1,4 +1,5 @@
 <article>
+{% if s.ea_health is defined %}<p>هماهنگی EA آزمایشی · {% for role,ready in s.ea_health.items() %}{{role}} {{ "آماده" if ready else "غیرفعال یا منقضی" }} · {% endfor %}خروج شخصی در اختیار EA است.</p>{% endif %}
 <h3>وضعیت پروژه و زنجیرهٔ فاز {{i}}</h3>
 <p>مسیر ثبت‌شده <bdi>{{s.path or 'هنوز معامله‌ای بسته نشده'}}</bdi> · روز بروکر {{s.day or 'در شروع خودکار تعیین می‌شود'}}</p>
 {% if s.status=='day_limit' %}<strong>دو باخت امروز ثبت شده است. ورود بعدی پس از تغییر روز بروکر خودکار فعال می‌شود.</strong>
@@ -56,8 +57,9 @@
 {% if q.reason %} · علت خروج {{q.reason}}{% endif %}</p>
 {% endfor %}
 {% set a=pair.get('prop',{}).get('open',{}) %}{% set b=pair.get('personal',{}).get('open',{}) %}
-{% if a.sent_ms and b.sent_ms %}<p>فاصلهٔ ارسال {{b.sent_ms-a.sent_ms}} ms{% if a.entry_ms and b.entry_ms %} · فاصلهٔ اجرای بروکر {{b.entry_ms-a.entry_ms}} ms{% endif %}{% if a.price and b.price %} · اختلاف قیمت {{(b.price-a.price)|round(5)}}{% endif %}</p>{% endif %}
+{% if b.ipc_ms is defined %}<p>انتقال رویداد EA تا ارسال شخصی {{b.ipc_ms}} ms{% if a.entry_ms and b.entry_ms %} · فاصلهٔ اجرای بروکر {{b.entry_ms-a.entry_ms}} ms{% endif %}{% if a.price and b.price %} · اختلاف قیمت {{(b.price-a.price)|round(5)}}{% endif %}</p>{% elif a.sent_ms and b.sent_ms %}<p>فاصلهٔ ارسال {{b.sent_ms-a.sent_ms}} ms{% if a.entry_ms and b.entry_ms %} · فاصلهٔ اجرای بروکر {{b.entry_ms-a.entry_ms}} ms{% endif %}{% if a.price and b.price %} · اختلاف قیمت {{(b.price-a.price)|round(5)}}{% endif %}</p>{% endif %}
 {% set x=pair.get('prop',{}).get('observation',{}) %}{% set y=pair.get('personal',{}).get('observation',{}) %}
+{% if s.ea_exit %}<p>از رویداد خروج EA تا ارسال {{s.ea_exit.relay}} ms · پاسخ خروج {{s.ea_exit.response}} ms</p>{% endif %}
 {% if x.closed_at and y.closed_at %}<p>فاصلهٔ خروج {{y.closed_at-x.closed_at}} ms</p>{% endif %}
 </article>{% endif %}
 {% if s.recovery_error=='ORDER_HISTORY_MISSING' %}<p>تاریخچهٔ شمارهٔ سفارش هنوز در دسترس نیست. بررسی خودکار تکرار می‌شود. از ثبت دوبارهٔ سفارش خودداری کنید.</p>{% endif %}
