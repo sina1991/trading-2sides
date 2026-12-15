@@ -334,21 +334,58 @@ def recover_acknowledged(mt, c, p, *, observe_only=False):
 
     report = {"order_filter": summary(deals)}
     window = None
+    known_order = None
     if not deals:
         parts = p.get("id", "").split(":")
-        if len(parts) == 3 and parts[1].isdigit():
+        stamp = p.get("sent_ms", 0) // 1000
+        if not stamp and len(parts) == 3 and parts[1].isdigit():
             stamp = int(parts[1])
-            if 0 < stamp <= time.time() + 120:
-                window = mt.history_deals_get(max(0, stamp - 3600), stamp + 36 * 3600)
-                report["date_range"] = summary(window)
-                window = window or ()
-                deals = tuple(d for d in window if getattr(d, "order", None) == p["order_id"])
+        if observe_only:
+            order_rows = mt.history_orders_get(ticket=p["order_id"])
+            report["order_ticket"] = summary(order_rows)
+            exact_orders = tuple(row for row in order_rows or () if row.ticket == p["order_id"])
+            if len(exact_orders) == 1:
+                known_order = exact_orders[0]
+            if known_order is not None and known_order.position_id > 0:
+                by_position = mt.history_deals_get(position=known_order.position_id)
+                report["order_position_deals"] = summary(by_position)
+                if by_position:
+                    window = by_position
+                    deals = tuple(row for row in by_position
+                                  if row.ticket == p["deal"] and row.order == p["order_id"])
+        if not deals and 0 < stamp <= time.time() + 120:
+            since = datetime.fromtimestamp(max(0, stamp - 6 * 3600), timezone.utc)
+            until = datetime.fromtimestamp(max(time.time(), stamp) + 24 * 3600, timezone.utc)
+            window = mt.history_deals_get(since, until)
+            report["date_range"] = summary(window)
+            deals = tuple(d for d in window or () if d.ticket == p["deal"] and d.order == p["order_id"])
+            if observe_only and not deals:
+                broad_orders = mt.history_orders_get(since, until)
+                report["orders_date_range"] = summary(broad_orders)
+                matches = tuple(row for row in broad_orders or () if row.ticket == p["order_id"])
+                report["orders_date_range"]["matches"] = len(matches)
+                if len(matches) == 1:
+                    known_order = matches[0]
+                if known_order is not None and known_order.position_id > 0 and not report.get("order_position_deals"):
+                    by_position = mt.history_deals_get(position=known_order.position_id)
+                    report["order_position_deals"] = summary(by_position)
+                    if by_position:
+                        window = by_position
+                        deals = tuple(row for row in by_position
+                                      if row.ticket == p["deal"] and row.order == p["order_id"])
     if not deals:
         evidence = dict(state="waiting", diagnostic="ORDER_HISTORY_MISSING", history_probe=report)
         if observe_only:
             positions, orders = mt.positions_get(), mt.orders_get()
             if positions is not None and orders is not None:
                 evidence.update(positions=len(positions), orders=len(orders))
+            if known_order is not None:
+                evidence.update(order_history=dict(ticket=known_order.ticket, position=known_order.position_id,
+                                                    status=getattr(known_order, "state", None)))
+            info = mt.account_info()
+            if info is not None:
+                evidence.update(balance=info.balance, equity=info.equity,
+                                order_id=p["order_id"], deal=p["deal"])
         return evidence
     check(len(deals) == 1)
     d = deals[0]

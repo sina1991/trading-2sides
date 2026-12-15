@@ -471,3 +471,29 @@ class WorkerDiagnosticTests(unittest.TestCase):
         result = run_snapshot([sys.executable], ["terminal", {"password": "fixture-secret"},
                                                 "recover_acknowledged", {}], source=source)
         self.assertEqual(result, {"operation": "recover_acknowledged"})
+
+    def test_receipt_recovery_uses_order_position_when_deal_ticket_query_fails(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from lab.mt5_worker import execute, MAGIC
+
+        mt = Mock(ORDER_TYPE_BUY=0, DEAL_ENTRY_IN=0, DEAL_ENTRY_OUT=1, DEAL_REASON_TP=5,
+                  DEAL_REASON_SL=4)
+        order_id, deal_id, position_id = 59831205849, 59413383935, 59831205849
+        entry = SimpleNamespace(ticket=deal_id, order=order_id, magic=MAGIC, entry=0,
+                                symbol="XAUUSD", volume=0.8, type=0, position_id=position_id,
+                                price=3682.94, time_msc=1000, profit=0, commission=-3, swap=0, fee=0)
+        exit_deal = SimpleNamespace(ticket=124, order=457, magic=MAGIC, entry=1,
+                                    symbol="XAUUSD", volume=0.8, type=1, position_id=position_id,
+                                    reason=4, price=3681.44, time_msc=2000, profit=-120, commission=-3,
+                                    swap=0, fee=0)
+        mt.positions_get.return_value = mt.orders_get.return_value = ()
+        mt.history_deals_get.side_effect = [None, (entry, exit_deal), None]
+        mt.last_error.return_value = (-2, "invalid arguments")
+        mt.history_orders_get.return_value = (SimpleNamespace(ticket=order_id, position_id=position_id),)
+        intent = dict(order_id=order_id, deal=deal_id, symbol="XAUUSD", volume=0.8, side="BUY", role="prop")
+        with patch("lab.mt5_worker.account"):
+            result = execute(mt, {"diagnostics": True}, "recover_acknowledged", intent)
+        self.assertEqual((result["state"], result["reason"], result["net"]), ("closed", "sl", -126))
+        mt.history_orders_get.assert_called_once_with(ticket=order_id)
+        mt.order_send.assert_not_called()
