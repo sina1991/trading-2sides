@@ -138,7 +138,7 @@ summary { cursor: pointer; }
 <label class="field">انحراف مجاز (پوینت) <input name="{{role}}_deviation" type="number" min="0" value="{{values.get(role ~ '_deviation', defaults.settings[role].deviation)}}" required></label>
 <label class="field wide">اختلاف ساعت تیک بروکر با UTC (دقیقه)
 <input name="{{role}}_tick_offset_minutes" type="number" min="-840" max="840" step="15"
-       value="{{values.get(role ~ '_tick_offset_minutes', 0)}}" required>
+       value="{{values.get(role ~ '_tick_offset_minutes', defaults.tick_offset_minutes)}}" required>
 </label>
 {% if quote.step is defined %}<p class="help wide">حداقل {{quote.minimum}}، حداکثر {{quote.maximum}}، گام حجم {{quote.step}} لات</p>{% endif %}
 {% if role == "prop" %}
