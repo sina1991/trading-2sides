@@ -1,0 +1,143 @@
+"""Enable Algo Trading in one existing dashboard terminal, from the VPS."""
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from contextlib import closing
+
+from cryptography.fernet import Fernet
+
+HOME = Path("/var/lib/twosides-next")
+STATE = HOME / ".local/state/twosides-next"
+USER = "twosides-next"
+
+
+def dashboard_environment():
+    pid = int(subprocess.check_output(
+        ["systemctl", "show", "-p", "MainPID", "--value", "twosides-next.service"], text=True,
+    ))
+    if pid <= 0:
+        raise SystemExit("twosides-next is not active")
+    pending = [pid]
+    while pending:
+        pid = pending.pop()
+        root = Path("/proc") / str(pid)
+        try:
+            pending.extend(map(int, (root / "task" / str(pid) / "children").read_text().split()))
+            args = (root / "cmdline").read_bytes().split(b"\0")
+            if b"lab.account_dashboard" in args:
+                return dict(os.fsdecode(value).split("=", 1) for value in
+                            (root / "environ").read_bytes().split(b"\0") if b"=" in value)
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    raise SystemExit("Dashboard process not found")
+
+
+def check_phase(key):
+    path = STATE / "phase-one.sqlite"
+    if not path.exists():
+        return
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        row = db.execute("SELECT payload FROM phases WHERE id=1").fetchone()
+    if row and json.loads(Fernet(key).decrypt(row[0]))["status"] != "setup":
+        raise SystemExit("Phase 1 must be in setup before changing the terminal setting")
+
+
+def assigned_terminal(login):
+    path = STATE / "accounts.sqlite"
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        rows = db.execute("""
+            SELECT a.server, t.terminal
+            FROM accounts a JOIN terminal_assignments t ON a.id=t.account_id
+            WHERE a.login=?
+        """, (login,)).fetchall()
+    if len(rows) != 1:
+        raise SystemExit("Expected one registered account with an assigned terminal for that login")
+    return rows[0]
+
+
+def main():
+    if os.geteuid() != 0 or len(sys.argv) != 2 or not re.fullmatch(r"[1-9][0-9]{0,18}", sys.argv[1]):
+        raise SystemExit("Usage: run as root with the registered account number")
+    login = sys.argv[1]
+    if shutil.which("xdotool") is None:
+        raise SystemExit("Install xdotool on the VPS first")
+    environment = dashboard_environment()
+    for name in ("DISPLAY", "XAUTHORITY", "WINEPREFIX"):
+        if not environment.get(name):
+            raise SystemExit(f"Dashboard environment has no {name}")
+    check_phase(Path(environment["ACCOUNT_DASHBOARD_VAULT"]).read_bytes().strip())
+    server, terminal = assigned_terminal(login)
+    command = json.loads(environment["ACCOUNT_DASHBOARD_MT5_COMMAND"])
+    inherited = {"HOME": str(HOME), "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
+    for name in ("DISPLAY", "XAUTHORITY", "WINEPREFIX", "WINEDEBUG", "WINEDLLOVERRIDES", "XDG_RUNTIME_DIR"):
+        if name in environment:
+            inherited[name] = environment[name]
+    del environment
+    user_command = ["runuser", "--preserve-environment", "-u", USER, "--"]
+
+    # Reuse the dashboard's bounded Windows Python subprocess handling.
+    sys.path.insert(0, "/opt/twosides-next")
+    from lab.broker import run_snapshot
+    os.environ.clear()
+    os.environ.update(inherited)
+
+    source = """
+import json, sys
+import MetaTrader5 as mt
+terminal = json.loads(sys.stdin.readline())
+try:
+    if not mt.initialize(terminal, timeout=8000, portable=True):
+        print(json.dumps({"failure": mt.last_error()[0]}), flush=True)
+    else:
+        account = mt.account_info()
+        info = mt.terminal_info()
+        result = {"login": str(account.login), "server": account.server,
+                  "connected": info.connected, "allowed": info.trade_allowed,
+                  "python_disabled": info.tradeapi_disabled}
+        print(json.dumps(result), flush=True)
+finally:
+    mt.shutdown()
+"""
+
+    def permissions():
+        result = run_snapshot(user_command + command + ["-c", source], terminal, timeout=16)
+        if (result.get("login"), result.get("server"), result.get("connected")) != (login, server, True):
+            raise SystemExit(f"Unable to verify the open terminal for that account (MT5 code {result.get('failure', 'unavailable')})")
+        if result.get("python_disabled"):
+            raise SystemExit("EXTERNAL_PYTHON_API_DISABLED")
+        return result["allowed"]
+
+    def x11(*args):
+        return subprocess.run(user_command + ["xdotool", *args], env=inherited,
+                              capture_output=True, text=True, timeout=6)
+
+    if permissions():
+        print(f"{login}: Algo Trading already enabled")
+        return
+    windows = x11("search", "--onlyvisible", "--name", rf"^{login}([^0-9]|$)")
+    matches = [
+        window for window in windows.stdout.split()
+        if server.casefold() in x11("getwindowname", window).stdout.casefold()
+    ]
+    if len(matches) != 1:
+        raise SystemExit("No unique visible MT5 window matched the account number and server; no key sent")
+    window = matches[0]
+    if x11("windowfocus", "--sync", window).returncode or x11("getwindowfocus").stdout.strip() != window:
+        raise SystemExit("Could not verify keyboard focus; no key sent")
+    if x11("key", "--clearmodifiers", "ctrl+e").returncode:
+        raise SystemExit("Could not send Ctrl+E")
+    time.sleep(0.5)
+    if not permissions():
+        raise SystemExit("Algo Trading remains disabled; the key will not be sent a second time")
+    print(f"{login}: Algo Trading enabled, verified from MT5")
+
+
+if __name__ == "__main__":
+    main()
