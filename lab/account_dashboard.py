@@ -388,7 +388,9 @@ def create(accounts, token, origin, phase=None):
                                        for key in ("symbol", "volume", "deviation")}
                                 for role in ("prop", "personal")}
                     for role in settings:
-                        settings[role]["tick_offset_minutes"] = request.form.get(f"{role}_tick_offset_minutes", "0")
+                        settings[role]["tick_offset_minutes"] = request.form.get(
+                            f"{role}_tick_offset_minutes", defaults["tick_offset_minutes"],
+                        )
                     ids = tuple(int(request.form[f"{role}_account"]) for role in ("prop", "personal"))
                     manual = None
                     if action == "direct" or (action == "preview" and all(
