@@ -1,3 +1,7 @@
+# Unreleased · demo connection feedback
+
+رد شماره ناسازگار فاز ۱ پیش از ذخیره و نمایش علت شکست تست اتصال در کارت حساب.
+
 # Unreleased · clean demo dashboard
 
 قالب تازه برای Chain و شروع با دفتر خالی dashboard.sqlite، جدا از direct.sqlite.

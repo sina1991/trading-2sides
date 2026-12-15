@@ -457,6 +457,7 @@
 - [`ChainTests.test_phase_result_and_restart_are_visible_in_both_dashboards`](../../tests/test_chain.py#L580) · 580
 - [`ChainTests.test_overview_registration_and_registered_phase_selection`](../../tests/test_chain.py#L603) · 603
 - [`ChainTests.test_new_dashboard_database_has_no_legacy_data`](../../tests/test_chain.py#L626) · 626
+- [`ChainTests.test_phase_one_pin_mismatch_preserves_registered_account`](../../tests/test_chain.py#L642) · 642
 
 ### [tests/test_direct.py](../../tests/test_direct.py)
 

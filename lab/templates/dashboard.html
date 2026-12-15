@@ -35,6 +35,10 @@
 <p><bdi>{{a.number if a else 'حساب ثبت نشده'}}</bdi> · {{'متصل' if q and q.connected else 'اتصال تأیید نشده'}}</p>
 <p>موجودی <bdi>{{q.balance if q and q.connected else '—'}}</bdi> · اکوییتی <bdi>{{q.equity if q and q.connected else '—'}}</bdi></p>
 {% if q %}<p>آخرین بررسی <bdi>{{q.checked|utc}}</bdi></p>{% endif %}
+{% if q and q.diagnostic %}<p class="bad">علت خطای اتصال <bdi>{{q.diagnostic}}</bdi></p>{% endif %}
+{% if s.binding_error and s.binding_error.role==role %}
+<p class="bad">{% if s.binding_error.code=='DEMO_PIN_MISMATCH' %}شماره واردشده با حساب مجاز این نقش در فاز ۱ مطابقت ندارد.{% else %}ثبت حساب تأیید نشد · <bdi>{{s.binding_error.code}}</bdi>{% endif %}</p>
+{% endif %}
 {% if not current %}
 {% if a %}<form method=post action="{{url_for('phase',i=i)}}">{{hidden('chain_test_account',role)}}<button>تست اتصال {{name}}</button></form>{% endif %}
 {% if s.status=='setup' %}
@@ -62,7 +66,7 @@
 {% else %}<p><a href="{{url_for('phase',i=i)}}">مدیریت فاز {{i}}</a></p>
 {% if s.status=='day_limit' %}<p>ورود بعدی پس از تغییر روز بروکر فعال می‌شود.</p>{% endif %}
 {% if s.target %}<p>هدف پراپ {{s.target}} · TP موردنیاز بعدی {{s.required_tp}} USD</p>{% endif %}
-{% if s.inspection %}<p>{{'هر دو حساب خالی‌اند' if s.inspection.empty else 'خالی بودن حساب‌ها تأیید نشد'}}</p>{% endif %}{% if s.binding_error %}<p class="bad"><bdi>{{s.binding_error.role}} · {{s.binding_error.code}}</bdi></p>{% endif %}{% endif %}
+{% if s.inspection %}<p>{{'هر دو حساب خالی‌اند' if s.inspection.empty else 'خالی بودن حساب‌ها تأیید نشد'}}</p>{% endif %}{% endif %}
 </section>
 {% endfor %}
 </main>

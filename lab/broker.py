@@ -157,7 +157,7 @@ class Direct(Lab):
             info.update(connected=True, since=old.get("since", self.clock()))
         except Exception as exc:
             info = dict(connected=False)
-            if getattr(self, "probe", False):
+            if getattr(self, "probe", False) or getattr(self, "chain", False):
                 info["diagnostic"] = probe_error(exc)
         s["quotes"][role] = dict(info, checked=self.clock())
         return info["connected"]

@@ -638,3 +638,13 @@ class ChainTests(unittest.TestCase):
             state = clean.load(i)
             self.assertEqual((state["status"], state["accounts"], state["count"]), ("setup", {}, 0))
         self.assertEqual(self.lab.load(1)["status"], "passed")
+
+    def test_phase_one_pin_mismatch_preserves_registered_account(self):
+        self.lab.transport = transport
+        pin = hashlib.sha256(b"101").hexdigest()
+        with patch.dict(os.environ, {"DEMO_PROP_SHA": pin}), patch.object(self.lab, "bind") as bind:
+            self.lab.register(1, "prop", "999", "MetaQuotes-Demo", "fake")
+        bind.assert_not_called()
+        s = self.lab.load(1)
+        self.assertEqual(s["accounts"]["prop"]["login"], "101")
+        self.assertEqual(s["binding_error"]["code"], "DEMO_PIN_MISMATCH")

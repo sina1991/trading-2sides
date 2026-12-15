@@ -67,16 +67,16 @@ class Chain(Direct):
                     if phase["status"] not in ("setup","ended","passed","exhausted"):
                         require(all(account["login"] != login for account in phase["accounts"].values()))
                 pin = os.getenv("DEMO_" + role.upper() + "_SHA")
-                permitted = i != 1 or hashlib.sha256(login.encode()).hexdigest() == pin
-                if permitted:
-                    try:
-                        self.bind(i, role, s, dict(login=login, server=server, password=password))
-                    except Exception as exc:
-                        s.pop("margin_report",None)
-                        s["quotes"].pop(role,None)
-                        s["binding_error"] = dict(role=role, code=probe_error(exc))
-                        self.save(i,s,"demo binding not verified")
-                        return
+                try:
+                    if i == 1 and hashlib.sha256(login.encode()).hexdigest() != pin:
+                        raise ProbeFailure("DEMO_PIN_MISMATCH")
+                    self.bind(i, role, s, dict(login=login, server=server, password=password))
+                except Exception as exc:
+                    s.pop("margin_report", None)
+                    s["quotes"].pop(role, None)
+                    s["binding_error"] = dict(role=role, code=probe_error(exc))
+                    self.save(i, s, "demo binding not verified")
+                    return
             super().register(i, role, login, server, password)
             self.preparation_due[i] = 0
             s = self.load(i)
