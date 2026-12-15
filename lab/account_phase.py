@@ -29,11 +29,22 @@ class AccountPhase(Direct):
             return set()
         return {entry["id"] for entry in state["accounts"].values()}
 
+    @staticmethod
+    def tick_offsets(settings):
+        offsets = {}
+        for role in ROLES:
+            offset = int(settings[role].get("tick_offset_minutes", 0))
+            require(-840 <= offset <= 840 and offset % 15 == 0)
+            offsets[role] = offset
+        return offsets
+
     def preview(self, ids, settings, distance, manual=None):
         choices = self.registry.phase_accounts(ids)
+        offsets = self.tick_offsets(settings)
         return {role: self.transport(PHASE, role, choices[role], "configuration", {
             "symbol": settings[role]["symbol"].strip(),
             "volume": settings[role]["volume"],
+            "tick_offset_minutes": offsets[role],
             "stop_distance": distance if role == "prop" and manual is None else None,
             "bracket": manual if role == "prop" else None,
         }) for role in ROLES}
@@ -50,6 +61,7 @@ class AccountPhase(Direct):
             require(manual["side"] in ("BUY", "SELL") and manual["unit"] in ("price", "cash")
                     and all(math.isfinite(value) and value > 0 for value in (manual["stop"], manual["take"])))
         settings = {role: dict(settings[role]) for role in ROLES}
+        offsets = self.tick_offsets(settings)
         with self.lock[PHASE]:
             state = self.load(PHASE)
             require(state["status"] == "setup" and ids[0] != ids[1])
@@ -85,7 +97,7 @@ class AccountPhase(Direct):
             confirmed_target = round(quote["balance"] * (1 + target / 100), 2)
             require(math.isfinite(confirmed_target) and confirmed_target > quote["balance"])
             settings["prop"]["sl"] = nominal
-            state.update(target_percent=target, session=session, configuration_pending=True)
+            state.update(target_percent=target, session=session, configuration_pending=True, tick_offsets=offsets)
             state.pop("manual_entry", None)
             state.pop("stop_distance", None)
             if manual is None:
@@ -108,6 +120,8 @@ class AccountPhase(Direct):
 
     def intent(self, i, state, role, side):
         intent = super().intent(i, state, role, side)
+        if "tick_offsets" in state:
+            intent["tick_offset_minutes"] = state["tick_offsets"][role]
         manual = state.get("manual_entry")
         if manual is not None:
             if role == "prop":
@@ -173,7 +187,7 @@ class AccountPhase(Direct):
             state["recovery"] = evidence
             self.save(PHASE, state, "broker evidence refreshed without submitting orders")
 
-    def inspect_preflight(self):
+    def inspect_preflight(self, offsets=None):
         """Recheck the stopped direct run without placing an order."""
         with self.lock[PHASE]:
             state = self.load(PHASE)
@@ -187,6 +201,8 @@ class AccountPhase(Direct):
                         result = dict(state="blocked", diagnostic="CONNECTION_UNVERIFIED")
                     else:
                         intent = self.intent(PHASE, state, role, side if role == "prop" else OPPOSITE[side])
+                        if offsets is not None:
+                            intent["tick_offset_minutes"] = offsets[role]
                         result = self.request(PHASE, state, role, "check", dict(intent, measure_margin=True))
                 except Exception as exc:
                     result = dict(state="blocked", diagnostic=probe_error(exc))

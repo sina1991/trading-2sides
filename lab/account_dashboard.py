@@ -355,6 +355,8 @@ def create(accounts, token, origin, phase=None):
                     settings = {role: {key: request.form[f"{role}_{key}"]
                                        for key in ("symbol", "volume", "deviation")}
                                 for role in ("prop", "personal")}
+                    for role in settings:
+                        settings[role]["tick_offset_minutes"] = request.form.get(f"{role}_tick_offset_minutes", "0")
                     ids = tuple(int(request.form[f"{role}_account"]) for role in ("prop", "personal"))
                     manual = None
                     if action == "direct" or (action == "preview" and all(
@@ -375,7 +377,11 @@ def create(accounts, token, origin, phase=None):
                 elif action == "inspect":
                     phase.inspect()
                 elif action == "inspect_preflight":
-                    phase.inspect_preflight()
+                    offsets = phase.tick_offsets({
+                        role: {"tick_offset_minutes": request.form.get(f"{role}_tick_offset_minutes", "0")}
+                        for role in ("prop", "personal")
+                    })
+                    phase.inspect_preflight(offsets)
                 elif action == "archive" and request.form.get("acknowledge") == "yes":
                     phase.archive()
                 else:

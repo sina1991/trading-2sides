@@ -136,6 +136,10 @@ summary { cursor: pointer; }
     {% if quote.minimum is defined %}min="{{quote.minimum}}" max="{{quote.maximum}}"{% else %}min="0.000001"{% endif %}
     value="{{values.get(role ~ '_volume', defaults.settings[role].volume)}}" required></label>
 <label class="field">انحراف مجاز (پوینت) <input name="{{role}}_deviation" type="number" min="0" value="{{values.get(role ~ '_deviation', defaults.settings[role].deviation)}}" required></label>
+<label class="field wide">اختلاف ساعت تیک بروکر با UTC (دقیقه)
+<input name="{{role}}_tick_offset_minutes" type="number" min="-840" max="840" step="15"
+       value="{{values.get(role ~ '_tick_offset_minutes', 0)}}" required>
+</label>
 {% if quote.step is defined %}<p class="help wide">حداقل {{quote.minimum}}، حداکثر {{quote.maximum}}، گام حجم {{quote.step}} لات</p>{% endif %}
 {% if role == "prop" %}
 <label class="field">فاصلهٔ حد ضرر <input name="stop_distance" type="number" min="0.01" step="any" value="{{values.get('stop_distance', defaults.stop_distance)}}" required></label>
@@ -153,6 +157,7 @@ summary { cursor: pointer; }
     {% else %}
     <p>نماد <bdi>{{selected_symbol}}</bdi> · ارز حساب <bdi>{{quote.currency}}</bdi></p>
     {% if quote.ask is defined %}<p dir="ltr">Bid {{quote.bid}} · Ask {{quote.ask}}</p>{% endif %}
+    {% if quote.raw_age is defined %}<p>عمر تیک قبل از اصلاح <bdi>{{quote.raw_age}} s</bdi> · بعد از اصلاح <bdi>{{quote.adjusted_age}} s</bdi></p>{% endif %}
     {% if quote.take_price is defined %}
     <p dir="ltr">TP {{quote.take_price}} · SL {{quote.stop_price}}</p>
     {% endif %}
@@ -225,6 +230,18 @@ summary { cursor: pointer; }
 <input type="hidden" name="csrf" value="{{csrf}}">
 {% if state.status == 'review' %}
 {% if state.manual_entry and not state.pair and state.count == 0 %}
+<fieldset>
+<legend>اختلاف ساعت برای بررسی مجدد (دقیقه)</legend>
+<div class="fields">
+{% for role, name in [('prop', 'پراپ'), ('personal', 'شخصی')] %}
+{% set previous = (state.preflight|default({})).get(role, {}) %}
+<label class="field">تیک {{name}} نسبت به UTC
+<input name="{{role}}_tick_offset_minutes" type="number" min="-840" max="840" step="15"
+       value="{{previous.get('offset_seconds', (state.tick_offsets|default({})).get(role, 0) * 60) // 60}}">
+</label>
+{% endfor %}
+</div>
+</fieldset>
 <button name="action" value="inspect_preflight">بررسی مجدد سفارش‌ها بدون ارسال</button>
 {% endif %}
 <button name="action" value="inspect">بررسی وضعیت سفارش‌ها و پوزیشن‌ها</button>

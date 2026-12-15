@@ -410,3 +410,29 @@ class WorkerDiagnosticTests(unittest.TestCase):
         self.assertEqual(report, dict(state="blocked", stage="ORDER_CHECK", retcode=10019,
                                       free=131.0, required=155.0))
         mt.order_send.assert_not_called()
+
+    def test_explicit_tick_offset_requires_an_advancing_tick(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from lab.mt5_worker import quote, ValidationError
+
+        mt = Mock()
+        first = SimpleNamespace(ask=3674.42, bid=3674.27, time=8204, time_msc=8204000)
+        second = SimpleNamespace(ask=3674.43, bid=3674.28, time=8204, time_msc=8204200)
+        mt.symbol_info_tick.side_effect = [first, second]
+        report = {}
+        with patch("lab.mt5_worker.time.time", return_value=1000), patch("lab.mt5_worker.time.sleep"):
+            self.assertIs(quote(mt, "XAUUSD", report, False, 120), second)
+        self.assertEqual((report["tick_age_seconds"], report["adjusted_age_seconds"]), (-7204, -4))
+
+        mt.symbol_info_tick.side_effect = None
+        mt.symbol_info_tick.return_value = first
+        with patch("lab.mt5_worker.time.time", return_value=1000), patch("lab.mt5_worker.time.sleep"), \
+             patch("lab.mt5_worker.time.monotonic", side_effect=[0, 0, 5]):
+            with self.assertRaisesRegex(ValidationError, "WAIT_NEW_TICK"):
+                quote(mt, "XAUUSD", {}, False, 120)
+
+        with patch("lab.mt5_worker.time.time", return_value=1000), \
+             patch("lab.mt5_worker.time.monotonic", side_effect=[0, 5]):
+            with self.assertRaisesRegex(ValidationError, "TICK_TIME"):
+                quote(mt, "XAUUSD", {}, False, 0)

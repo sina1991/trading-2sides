@@ -71,8 +71,10 @@ def price_for_cash(mt, kind, p, entry, cash, sign, meta):
     return price
 
 
-def quote(mt, symbol, report, demo):
-    # Only the two pinned MetaQuotes demo terminals may use the observed +02 clock.
+def quote(mt, symbol, report, demo, offset_minutes=None):
+    """Use UTC by default, or validate an explicitly configured server clock."""
+    if offset_minutes is not None:
+        validate(type(offset_minutes) is int and -840 <= offset_minutes <= 840, "TICK_OFFSET_INVALID")
     end = time.monotonic() + 4
     first = None
     while True:
@@ -83,21 +85,26 @@ def quote(mt, symbol, report, demo):
             if 0 < tick.bid <= tick.ask and math.isfinite(tick.ask) and tick.time > 0:
                 raw = time.time() - tick.time
                 report.update(stage="TICK_TIME", tick_age_seconds=round(raw, 3))
-                if -2 <= raw <= 15:
-                    report["offset_seconds"] = 0
+                legacy = offset_minutes is None and demo and symbol == "XAUUSD" and not -2 <= raw <= 15
+                offset = 7200 if legacy else (offset_minutes or 0) * 60
+                adjusted = raw + offset
+                report.update(offset_seconds=offset, adjusted_age_seconds=round(adjusted, 3))
+                if not offset and -2 <= adjusted <= 15:
                     return tick
-                check(demo and symbol == "XAUUSD" and -2 <= raw + 7200 <= 15)
-                stamp = getattr(tick, "time_msc", 0)
-                check(stamp > 0 and stamp // 1000 == tick.time)
-                report.update(stage="WAIT_NEW_TICK", offset_seconds=7200,
-                              adjusted_age_seconds=round(raw + 7200, 3))
-                if first is None:
-                    first = stamp
-                elif stamp > first:
-                    return tick
-                else:
-                    check(stamp == first)
-        check(demo and time.monotonic() < end)
+                if offset and (-2 if legacy else -5) <= adjusted <= 15:
+                    stamp = getattr(tick, "time_msc", 0)
+                    if stamp > 0 and stamp // 1000 == tick.time:
+                        report["stage"] = "WAIT_NEW_TICK"
+                        if first is None:
+                            first = stamp
+                        elif stamp > first:
+                            return tick
+                        elif stamp < first:
+                            validate(False, "TICK_TIME_REGRESSED")
+                if not offset and offset_minutes is None and not demo:
+                    validate(False, "TICK_TIME_INVALID")
+        if time.monotonic() >= end or (offset_minutes is None and not demo):
+            validate(False, report["stage"])
         time.sleep(.1)
 
 
@@ -146,7 +153,7 @@ def prepare(mt, p, closing=None, *, report=None, demo=False):
     for field in ("volume_min", "volume_step", "trade_tick_size", "filling_mode",
                   "trade_stops_level", "point", "trade_mode", "trade_exemode"):
         report[field] = getattr(meta, field, None)
-    tick = quote(mt, symbol, report, demo)
+    tick = quote(mt, symbol, report, demo, p.get("tick_offset_minutes"))
     report["stage"] = "VOLUME"
     volume = p["volume"]
     check(meta.volume_min <= volume <= meta.volume_max and meta.volume_step > 0)
@@ -462,6 +469,7 @@ def configuration(mt, a, p, *, require_trade=False):
     valid_volume = (math.isfinite(volume) and meta.volume_min <= volume <= meta.volume_max
                     and abs(volume / meta.volume_step - round(volume / meta.volume_step)) < 1e-7)
     result["volume_valid"] = valid_volume
+    tick = None
     if require_trade:
         validate(valid_volume, "VOLUME_OUTSIDE_BROKER_GRID")
     if valid_volume and p.get("bracket") is not None:
@@ -492,6 +500,10 @@ def configuration(mt, a, p, *, require_trade=False):
         tick = mt.symbol_info_tick(symbol)
         if tick and math.isfinite(tick.ask) and 0 < tick.bid <= tick.ask:
             result.update(bid=tick.bid, ask=tick.ask)
+    if tick and "bid" in result and getattr(tick, "time", 0) > 0:
+        raw = time.time() - tick.time
+        offset = p.get("tick_offset_minutes", 0)
+        result.update(raw_age=round(raw, 2), adjusted_age=round(raw + offset * 60, 2))
     return result
 
 
@@ -582,7 +594,8 @@ def execute(mt, c, op, p):
     except ValueError as exc:
         if c.get("diagnostics") and op == "check":
             details = ("stage", "retcode", "tick_age_seconds", "bid", "ask",
-                       "free", "required", "deficit", "sl", "tp", "trade_stops_level")
+                       "free", "required", "deficit", "sl", "tp", "trade_stops_level",
+                       "offset_seconds", "adjusted_age_seconds")
             result = {key: report[key] for key in details if key in report}
             if isinstance(exc, ValidationError):
                 result["diagnostic"] = str(exc)
