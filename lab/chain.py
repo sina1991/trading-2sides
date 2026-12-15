@@ -232,14 +232,16 @@ class Chain(Direct):
             self.review_due[i] = self.clock() + (30 if empty else 60)
             self.save(i,s,"broker inspection "+s["status"] if release or previous != empty else None)
 
-    def start_fresh_after_review(self, i):
+    def reset_phase(self, i, *, start=False):
         """Archive a stopped demo chain after checking both broker accounts."""
         with self.lock[i]:
             require(not self.running_trial())
             status = self.load(i)["status"]
-            require(status in ("armed", "day_limit", "review"))
-            if status != "review":
+            require(status in ("armed", "day_limit", "review", "ended", "passed", "exhausted"))
+            if status in ("armed", "day_limit"):
                 self.stop(i)
+            elif status != "review":
+                self.halt(i, self.load(i), "operator reset requested")
             self.reconcile(i)
             old = self.load(i)
             require(old["status"] == "review" and old.get("inspection", {}).get("empty") is True)
@@ -253,7 +255,12 @@ class Chain(Direct):
                     fresh[key] = old[key]
             self.cancel[i].clear()
             self.save(i, fresh, "stopped chain archived after both demo accounts verified flat")
-            self.start_auto(i)
+            self.preparation_due[i] = 0
+            if start:
+                self.start_auto(i)
+
+    def start_fresh_after_review(self, i):
+        self.reset_phase(i, start=True)
 
     def resume_reconciled(self, i):
         with self.lock[i]:

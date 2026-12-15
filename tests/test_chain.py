@@ -554,3 +554,25 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(s["margin_report"]["prop_volume"], .78)
         self.assertEqual(len(s["archives"]), 1)
         self.assertEqual(len(mt.sent), 1)
+
+    def test_reset_completed_phases_and_replace_phase_two_account(self):
+        for i, status in enumerate(("passed", "ended", "exhausted"), 1):
+            s = self.lab.load(i)
+            s.update(status=status, count=3)
+            self.lab.save(i, s)
+            self.lab.reset_phase(i)
+            s = self.lab.load(i)
+            self.assertEqual((s["status"], s["count"]), ("setup", 0))
+            self.assertEqual(s["archives"][-1]["count"], 3)
+        self.lab.register(2, "personal", "999", "MetaQuotes-Demo", "fake")
+        self.assertEqual(self.lab.load(2)["accounts"]["personal"]["login"], "999")
+        self.assertFalse(any(mt.sent for mt in self.mt.values()))
+
+    def test_reset_rejects_unverified_account(self):
+        s = self.lab.load(2)
+        s.update(status="ended", count=3)
+        self.lab.save(2, s)
+        self.mt[2, "personal"].a.login = 999
+        with self.assertRaises(ValueError):
+            self.lab.reset_phase(2)
+        self.assertEqual(self.lab.load(2)["count"], 3)

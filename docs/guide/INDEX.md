@@ -45,8 +45,8 @@
 - [`ORIGIN`](../../lab/app.py#L10) · 10
 - [`read_secret`](../../lab/app.py#L13) · 13
 - [`create`](../../lab/app.py#L29) · 29
-- [`run`](../../lab/app.py#L216) · 216
-- [`main`](../../lab/app.py#L249) · 249
+- [`run`](../../lab/app.py#L219) · 219
+- [`main`](../../lab/app.py#L252) · 252
 
 ### [lab/bind_demo.py](../../lab/bind_demo.py)
 
@@ -84,15 +84,16 @@
 - [`Chain.unresolved_debit`](../../lab/chain.py#L117) · 117
 - [`Chain.record_unresolved_debit`](../../lab/chain.py#L140) · 140
 - [`Chain.reconcile`](../../lab/chain.py#L156) · 156
-- [`Chain.start_fresh_after_review`](../../lab/chain.py#L235) · 235
-- [`Chain.resume_reconciled`](../../lab/chain.py#L258) · 258
-- [`Chain.halt`](../../lab/chain.py#L288) · 288
-- [`Chain.market`](../../lab/chain.py#L303) · 303
-- [`Chain.check_margin`](../../lab/chain.py#L308) · 308
-- [`Chain.start_auto`](../../lab/chain.py#L368) · 368
-- [`Chain.public`](../../lab/chain.py#L388) · 388
-- [`Chain.step`](../../lab/chain.py#L424) · 424
-- [`Chain.start`](../../lab/chain.py#L467) · 467
+- [`Chain.reset_phase`](../../lab/chain.py#L235) · 235
+- [`Chain.start_fresh_after_review`](../../lab/chain.py#L262) · 262
+- [`Chain.resume_reconciled`](../../lab/chain.py#L265) · 265
+- [`Chain.halt`](../../lab/chain.py#L295) · 295
+- [`Chain.market`](../../lab/chain.py#L310) · 310
+- [`Chain.check_margin`](../../lab/chain.py#L315) · 315
+- [`Chain.start_auto`](../../lab/chain.py#L375) · 375
+- [`Chain.public`](../../lab/chain.py#L395) · 395
+- [`Chain.step`](../../lab/chain.py#L431) · 431
+- [`Chain.start`](../../lab/chain.py#L474) · 474
 
 ### [lab/defer_update.py](../../lab/defer_update.py)
 
@@ -446,6 +447,8 @@
 - [`ChainTests.test_automatic_debit_recovery_and_explicit_start`](../../tests/test_chain.py#L520) · 520
 - [`ChainTests.test_fresh_start_archives_review_and_reads_new_balance`](../../tests/test_chain.py#L534) · 534
 - [`ChainTests.test_fresh_start_keeps_risk_limit`](../../tests/test_chain.py#L546) · 546
+- [`ChainTests.test_reset_completed_phases_and_replace_phase_two_account`](../../tests/test_chain.py#L558) · 558
+- [`ChainTests.test_reset_rejects_unverified_account`](../../tests/test_chain.py#L571) · 571
 
 ### [tests/test_direct.py](../../tests/test_direct.py)
 

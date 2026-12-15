@@ -16,6 +16,10 @@
 {% if s.inspection %}<p>بررسی {{s.inspection.checked|utc}} · {{'هر دو حساب خالی‌اند' if s.inspection.empty else 'خالی بودن حساب‌ها تأیید نشد'}}</p>
 {% for role,row in s.inspection.accounts.items() %}<p>{{role}} · {{row.state}} {{row.diagnostic|default("")}} · معلق {{row.pending|default('—')}}{% for x in row.positions|default([]) %}<br><bdi>{{x.symbol}} {{x.side}} {{x.volume}} · Entry {{x.price}} · SL {{x.sl}} · TP {{x.tp}} · P/L {{x.pnl}}</bdi>{% endfor %}</p>{% endfor %}{% endif %}
 {% if s.archived_count %}<p>زنجیره‌های بایگانی‌شده {{s.archived_count}}</p>{% endif %}
+{% if current and s.status in ('armed','day_limit','review','ended','passed','exhausted') %}
+<form method=post>{{hidden('chain_reset')}}<button name=confirm value=demo>ریست فاز و بازگشت به تنظیم حساب‌ها</button></form>
+<p>سابقه بایگانی می‌شود. ریست پس از تأیید خالی بودن هر دو حساب انجام می‌شود.</p>
+{% endif %}
 {% if current and (s.status in ('armed','day_limit') or (s.status=='review' and s.inspection and s.inspection.empty)) %}
 <form method=post>{{hidden('chain_start_fresh')}}<button name=confirm value=demo>قطع زنجیره و شروع از اول</button></form>
 {% endif %}
