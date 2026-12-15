@@ -209,6 +209,22 @@ class AccountPhaseTests(unittest.TestCase):
         self.assertEqual(len(attempts), 2)
         self.assertEqual(self.open_payloads, [])
 
+    def test_inconsistent_feed_snapshot_retries_without_entering(self):
+        from datetime import datetime, timezone
+        from lab.immediate import build
+
+        def source():
+            stamp = datetime.fromtimestamp(self.now - 60, timezone.utc).isoformat()
+            bar = dict(openTime=stamp, isOpen=False, open=3700, high=3704, low=3700, close=3704)
+            return build([bar, bar], self.now, "spike")
+
+        self.engine.start_selected((1, 2), self.settings(120), 120, 8)
+        self.engine.step(source=source)
+        state = self.engine.load(1)
+        self.assertEqual(state["status"], "armed")
+        self.assertEqual(state["feed_wait"]["code"], "M1_INCONSISTENT")
+        self.assertEqual(self.open_payloads, [])
+
     def test_spike_strategy_enters_after_one_fresh_closed_candle(self):
         from unittest.mock import patch
         from datetime import datetime, timezone
