@@ -187,7 +187,13 @@ summary { cursor: pointer; }
 <fieldset>
 <legend>اجرای خودکار</legend>
 <div class="mode-body">
-<p class="help">ورود پس از سیگنال استراتژی فاز</p>
+<label class="field">استراتژی ورود خودکار
+<select name="entry_strategy">
+{% for key, label in strategies.items() %}
+<option value="{{key}}" {% if values.get("entry_strategy", "immediate") == key %}selected{% endif %}>{{label}}</option>
+{% endfor %}
+</select>
+</label>
 <div class="mode-action"><button class="primary" name="action" value="start" {% if not session.active %}disabled{% endif %}>شروع خودکار</button></div>
 </div>
 </fieldset>
@@ -220,6 +226,7 @@ summary { cursor: pointer; }
 {% else %}
 <section class="review-card">
 <p>روش شروع {% if state.manual_entry %}ورود مستقیم{% else %}خودکار{% endif %}</p>
+{% if not state.manual_entry %}<p>استراتژی {{strategies.get(state.entry_strategy, strategies.immediate)}}</p>{% endif %}
 <p>تا بایگانی این اجرا، شروع دستی و خودکار اجرای دیگر در دسترس نیست.</p>
 <p>پراپ <bdi>{{state.accounts.prop.number}}</bdi> · شخصی <bdi>{{state.accounts.personal.number}}</bdi></p>
 <p>هدف پراپ <bdi>{{state.target}}</bdi> · جفت‌های شروع‌شده <bdi>{{state.count}}</bdi></p>
