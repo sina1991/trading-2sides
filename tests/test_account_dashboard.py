@@ -5,7 +5,7 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
-from lab.account_dashboard import Accounts, create, PREFIX, VERSION
+from lab.account_dashboard import Accounts, SnapshotReader, create, PREFIX, VERSION
 
 
 class AccountDashboardTests(unittest.TestCase):
@@ -50,3 +50,39 @@ class AccountDashboardTests(unittest.TestCase):
         self.online = False
         self.accounts.poll()
         self.assertEqual(self.client.get(snapshots, **self.auth).json[0]["diagnostic"], "TERMINAL_OFFLINE")
+
+    def test_removal_requires_confirmation_form_and_releases_terminal(self):
+        path = r"C:\Accounts\Slot01\terminal64.exe"
+        slots = [{"broker": "MetaQuotes-Demo", "login": "1234", "terminal": path}]
+        reader = SnapshotReader(slots, [])
+        observed = []
+
+        def snapshot(account):
+            if account["terminal"] is None:
+                return {"failure": "ACCOUNT_TERMINAL_NOT_CONFIGURED"}
+            observed.append((account["login"], account["terminal"]))
+            return self.snapshot(account)
+
+        key = Fernet.generate_key()
+        accounts = Accounts(self.database, key, snapshot, lambda: self.now, terminals=reader)
+        accounts.register("1234", "fixture-secret", "MetaQuotes-Demo")
+        accounts.register("6789", "fixture-secret", "MetaQuotes-Demo")
+        client = create(accounts, "operator-token", self.origin).test_client()
+        page = client.get(PREFIX + "/", **self.auth)
+        csrf = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
+        accounts.poll()
+        owner, waiting = accounts.public()
+        self.assertEqual(waiting["diagnostic"], "ACCOUNT_TERMINAL_NOT_CONFIGURED")
+        url = f"{PREFIX}/accounts/{owner['id']}/remove"
+        data = dict(login=owner["login"], broker=owner["broker"], csrf=csrf)
+        self.assertEqual(client.get(url, **self.auth).status_code, 405)
+        self.assertEqual(client.post(url, data=data, **self.auth).status_code, 403)
+        headers = {"Origin": self.origin}
+        self.assertEqual(client.post(url, data={**data, "login": "6789"},
+                                     headers=headers, **self.auth).status_code, 404)
+        self.assertEqual(client.post(url, data=data, headers=headers, **self.auth).status_code, 303)
+        self.assertEqual(client.get(PREFIX + "/eligible.json", **self.auth).json, [])
+        restarted = Accounts(self.database, key, snapshot, lambda: self.now, terminals=reader)
+        restarted.poll()
+        self.assertEqual(observed, [("1234", path), ("6789", path)])
+        self.assertEqual([row["login"] for row in restarted.public(eligible_only=True)], ["6789"])

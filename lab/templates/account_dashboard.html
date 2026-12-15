@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Two Sides Trades · مدیریت حساب‌ها</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#111b26;color:#edf3fa;font:16px/1.7 Tahoma,sans-serif}main{max-width:900px;margin:auto;padding:24px}section{background:#1b2939;border:1px solid #405068;border-radius:12px;padding:18px;margin:16px 0}h1,h2{margin:0 0 12px}label{display:block;margin-bottom:12px}input,button{font:inherit;border:1px solid #66819c;border-radius:7px;padding:8px;color:inherit;background:#132031}input{display:block;width:100%}button{background:#20685c;cursor:pointer}table{width:100%;border-collapse:collapse;min-width:620px}th,td{text-align:right;border-bottom:1px solid #405068;padding:8px}.scroll{overflow:auto}.error{color:#ffb4a9}
+*{box-sizing:border-box}body{margin:0;background:#111b26;color:#edf3fa;font:16px/1.7 Tahoma,sans-serif}main{max-width:900px;margin:auto;padding:24px}section{background:#1b2939;border:1px solid #405068;border-radius:12px;padding:18px;margin:16px 0}h1,h2{margin:0 0 12px}label{display:block;margin-bottom:12px}input,button{font:inherit;border:1px solid #66819c;border-radius:7px;padding:8px;color:inherit;background:#132031}input{display:block;width:100%}button{background:#20685c;cursor:pointer}table{width:100%;border-collapse:collapse;min-width:620px}th,td{text-align:right;border-bottom:1px solid #405068;padding:8px}.scroll{overflow:auto}.error{color:#ffb4a9}dialog{background:#1b2939;color:inherit;border:1px solid #66819c;border-radius:12px;width:min(92vw,480px)}dialog::backdrop{background:#0009}dl{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px}dd{margin:0}.danger{background:#822f33}
 </style>
 <main data-snapshots="{{url_for('snapshots')}}">
 <h1>Two Sides Trades</h1>
@@ -24,10 +24,22 @@
 <h2>پایش حساب‌ها</h2>
 <p id="status" role="status">در حال دریافت وضعیت حساب‌ها</p>
 <div class="scroll"><table>
-<thead><tr><th>حساب</th><th>بروکر</th><th>وضعیت</th><th>موجودی</th><th>اکوییتی</th><th>آخرین بررسی</th></tr></thead>
+<thead><tr><th>حساب</th><th>بروکر</th><th>وضعیت</th><th>موجودی</th><th>اکوییتی</th><th>آخرین بررسی</th><th>جزئیات</th></tr></thead>
 <tbody id="accounts"></tbody>
 </table></div>
 </section>
+<dialog id="account-details" aria-labelledby="account-title">
+<h2 id="account-title">جزئیات حساب MT5</h2>
+<dl id="account-fields"></dl>
+<p>با حذف حساب، پایش آن متوقف می‌شود و ترمینال اختصاص‌یافته برای استفادهٔ مجدد آزاد می‌شود.</p>
+<form id="remove-account" method="post" data-action="{{url_for('remove_account', account_id=0)}}">
+<input type="hidden" name="csrf" value="{{csrf}}">
+<input type="hidden" name="login">
+<input type="hidden" name="broker">
+<button class="danger" type="submit">حذف حساب</button>
+<button id="close-details" type="button" autofocus>بستن</button>
+</form>
+</dialog>
 </main>
 <script defer src="{{url_for('dashboard_script')}}"></script>
 </html>
