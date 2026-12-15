@@ -140,6 +140,7 @@ def probe_error(exc):
 
 class Direct(Lab):
     direct = True
+    retry_feed = False
 
     def __init__(self, path, key, transport=call, clock=time.time, source=feeds.chart):
         self.transport = transport
@@ -441,7 +442,7 @@ class Direct(Lab):
                     try:
                         chart = (source or self.source)()
                     except (FeedPending, OSError, HTTPException) as exc:
-                        if not getattr(self, "chain", False):
+                        if not (self.retry_feed or getattr(self, "chain", False)):
                             raise
                         code = str(exc) if isinstance(exc, FeedPending) else "NETWORK"
                         n = wait.get("attempts", 0) + 1
