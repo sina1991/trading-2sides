@@ -15,6 +15,10 @@ class FeedPending(ValueError):
     """Retryable absence of a usable market snapshot."""
 
 
+class FeedRejected(ValueError):
+    """Feed response that requires operator attention."""
+
+
 def parse(raw):
     if type(raw["isOpen"]) is not bool:
         raise ValueError("invalid state")
@@ -45,13 +49,18 @@ def build(rows, now, strategy="immediate"):
     if strategy not in ("immediate", "spike"):
         raise ValueError("Unknown strategy")
     minutes = 1 if strategy == "spike" else 3
-    if not isinstance(rows, list) or not minutes <= len(rows) <= 31:
-        raise ValueError("invalid batch")
-    bars = sorted(map(parse, rows), key=lambda x: x["time"])
+    if not isinstance(rows, list) or len(rows) > 31:
+        raise FeedPending("M1_INVALID_BATCH")
+    if len(rows) < minutes:
+        raise FeedPending("M1_PENDING")
+    try:
+        bars = sorted(map(parse, rows), key=lambda x: x["time"])
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise FeedPending("M1_INVALID_BAR") from exc
     if len(set(c["time"] for c in bars)) != len(bars) or any(
         c["is_open"] for c in bars[:-1]
     ) or bars[-1]["time"] > now:
-        raise ValueError("ambiguous time series")
+        raise FeedPending("M1_INCONSISTENT")
     closed = [c for c in bars if not c["is_open"]][-minutes:]
     end = int(now // 60) * 60
     if [c["time"] for c in closed] != list(range(end - 60 * minutes, end, 60)):
@@ -90,9 +99,14 @@ def chart(strategy="immediate"):
                 raw = res.read(1000001)
                 if res.status in (408, 429) or 500 <= res.status < 600:
                     raise FeedPending("HTTP_" + str(res.status))
-                if res.status != 200 or len(raw) > 1000000:
-                    raise ValueError("Biquote response rejected")
-                rows = json.loads(raw)["bars"]
+                if res.status != 200:
+                    raise FeedRejected("HTTP_" + str(res.status))
+                if len(raw) > 1000000:
+                    raise FeedPending("M1_RESPONSE_TOO_LARGE")
+                try:
+                    rows = json.loads(raw)["bars"]
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise FeedPending("M1_INVALID_RESPONSE") from exc
             finally:
                 conn.close()
         result = build(rows, time.time(), strategy)
