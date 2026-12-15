@@ -350,3 +350,16 @@ class WorkerDiagnosticTests(unittest.TestCase):
         with patch("lab.account_dashboard.run_snapshot", return_value={"failure": "INIT", "code": -10005}):
             with self.assertRaisesRegex(ProbeFailure, r"personal: INIT \(-10005\)"):
                 reader.trade(1, "personal", credential, "ready", {})
+
+
+    def test_configuration_waits_for_first_valid_quote(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from lab.mt5_worker import configuration_tick
+
+        mt = Mock()
+        quote = SimpleNamespace(bid=2970.0, ask=2970.1)
+        mt.symbol_info_tick.side_effect = [None, SimpleNamespace(bid=0, ask=0), quote]
+        with patch("lab.mt5_worker.time.sleep") as wait:
+            self.assertIs(configuration_tick(mt, "XAUUSD"), quote)
+        self.assertEqual(wait.call_count, 2)

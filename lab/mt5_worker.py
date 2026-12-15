@@ -415,6 +415,17 @@ def confirm_demo(mt, c, p, req, record, closing):
     return dict(record, state="unconfirmed", reason=reason)
 
 
+def configuration_tick(mt, symbol):
+    # A newly selected symbol may have no bid/ask until MT5 subscribes.
+    deadline = time.monotonic() + 3
+    while True:
+        tick = mt.symbol_info_tick(symbol)
+        if tick and math.isfinite(tick.ask) and 0 < tick.bid <= tick.ask:
+            return tick
+        validate(time.monotonic() < deadline, "QUOTE_UNAVAILABLE")
+        time.sleep(0.15)
+
+
 def configuration(mt, a, p, *, require_trade=False):
     symbols = mt.symbols_get()
     validate(symbols is not None, "SYMBOL_INVENTORY_UNAVAILABLE")
@@ -438,8 +449,7 @@ def configuration(mt, a, p, *, require_trade=False):
         validate(valid_volume, "VOLUME_OUTSIDE_BROKER_GRID")
     if valid_volume and p.get("bracket") is not None:
         validate(mt.symbol_select(symbol, True), "SYMBOL_SELECT_FAILED")
-        tick = mt.symbol_info_tick(symbol)
-        validate(tick and 0 < tick.bid <= tick.ask, "QUOTE_UNAVAILABLE")
+        tick = configuration_tick(mt, symbol)
         buy = p["bracket"]["side"] == "BUY"
         kind = mt.ORDER_TYPE_BUY if buy else mt.ORDER_TYPE_SELL
         result["stop_cash"], result["take_cash"] = bracket_values(
@@ -448,8 +458,7 @@ def configuration(mt, a, p, *, require_trade=False):
         distance = float(p["stop_distance"])
         validate(math.isfinite(distance) and distance > 0, "STOP_DISTANCE_INVALID")
         validate(mt.symbol_select(symbol, True), "SYMBOL_SELECT_FAILED")
-        tick = mt.symbol_info_tick(symbol)
-        validate(tick and 0 < tick.bid <= tick.ask, "QUOTE_UNAVAILABLE")
+        tick = configuration_tick(mt, symbol)
         validate(tick.bid > distance, "STOP_DISTANCE_INVALID")
         values = (mt.order_calc_profit(mt.ORDER_TYPE_BUY, symbol, volume, tick.ask, tick.ask - distance),
                   mt.order_calc_profit(mt.ORDER_TYPE_SELL, symbol, volume, tick.bid, tick.bid + distance))
