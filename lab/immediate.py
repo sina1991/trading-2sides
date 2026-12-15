@@ -34,36 +34,48 @@ def parse(raw):
     return bar
 
 
-def build(rows, now):
-    if not isinstance(rows, list) or not 3 <= len(rows) <= 31:
+def is_spike(bar, bull):
+    height = bar["high"] - bar["low"]
+    body = bar["close"] - bar["open"]
+    edge = bar["close"] - bar["low"] if bull else bar["high"] - bar["close"]
+    return height > 0 and (body if bull else -body) / height >= 0.6 and edge / height >= 0.75
+
+
+def build(rows, now, strategy="immediate"):
+    if strategy not in ("immediate", "spike"):
+        raise ValueError("Unknown strategy")
+    minutes = 1 if strategy == "spike" else 3
+    if not isinstance(rows, list) or not minutes <= len(rows) <= 31:
         raise ValueError("invalid batch")
     bars = sorted(map(parse, rows), key=lambda x: x["time"])
     if len(set(c["time"] for c in bars)) != len(bars) or any(
         c["is_open"] for c in bars[:-1]
     ) or bars[-1]["time"] > now:
         raise ValueError("ambiguous time series")
-    closed = [c for c in bars if not c["is_open"]][-3:]
+    closed = [c for c in bars if not c["is_open"]][-minutes:]
     end = int(now // 60) * 60
-    if [c["time"] for c in closed] != [end - 180, end - 120, end - 60]:
+    if [c["time"] for c in closed] != list(range(end - 60 * minutes, end, 60)):
         raise FeedPending("M1_PENDING")
-    a, b, c = closed
-    height = b["high"] - b["low"]
     events = []
-    bull = c["low"] > a["high"]
-    bear = c["high"] < a["low"]
-    if (bull or bear) and height > 0:
-        body = b["close"] - b["open"]
-        edge = b["close"] - b["low"] if bull else b["high"] - b["close"]
-        if (body if bull else -body) / height >= 0.6 and edge / height >= 0.75:
-            events.append(dict(
-                kind="p_gap", strategy="immediate", qualified=True,
-                direction="bull" if bull else "bear", confirmed_at=end,
-                first_time=a["time"], impulse_time=b["time"], third_time=c["time"],
-            ))
-    return dict(strategy="immediate", candles=closed, events=events)
+    if strategy == "spike":
+        bar = closed[0]
+        bull = bar["close"] > bar["open"]
+        if is_spike(bar, bull):
+            events.append(dict(kind="spike", strategy=strategy, qualified=True,
+                               direction="bull" if bull else "bear", confirmed_at=end,
+                               impulse_time=bar["time"]))
+    else:
+        a, b, c = closed
+        bull = c["low"] > a["high"]
+        bear = c["high"] < a["low"]
+        if (bull or bear) and is_spike(b, bull):
+            events.append(dict(kind="p_gap", strategy=strategy, qualified=True,
+                               direction="bull" if bull else "bear", confirmed_at=end,
+                               first_time=a["time"], impulse_time=b["time"], third_time=c["time"]))
+    return dict(strategy=strategy, candles=closed, events=events)
 
 
-def chart():
+def chart(strategy="immediate"):
     global _cached, _until
     with _lock:
         if (time.monotonic() < _until and _cached is not None
@@ -83,7 +95,7 @@ def chart():
                 rows = json.loads(raw)["bars"]
             finally:
                 conn.close()
-        result = build(rows, time.time())
+        result = build(rows, time.time(), strategy)
         if _cached is None or rows is not _cached[1]:
             _cached, _until = (result["candles"][-1]["time"] // 60 + 1, rows), time.monotonic() + 10
         return result
