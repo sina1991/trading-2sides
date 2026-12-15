@@ -51,7 +51,7 @@ if [[ -f $state/phase-one.sqlite ]]; then
     cp -a "$state/phase-one.sqlite" "$backup/"
 fi
 echo "Backup of $old: $backup"
-install -m 644 lab/account_dashboard.py lab/account_phase.py lab/mt5_worker.py lab/{broker,engine,feeds,immediate,phase_policy}.py lab/ACCOUNT_DASHBOARD_VERSION "$app/lab/"
+install -m 644 lab/account_dashboard.py lab/account_permissions.py lab/account_phase.py lab/mt5_worker.py lab/{broker,engine,feeds,immediate,phase_policy}.py lab/ACCOUNT_DASHBOARD_VERSION "$app/lab/"
 install -m 644 lab/templates/account_dashboard.{html,js} lab/templates/account_phase.html "$app/lab/templates/"
 systemctl start "$service"
 for ((attempt=0;attempt<15;attempt++)); do
