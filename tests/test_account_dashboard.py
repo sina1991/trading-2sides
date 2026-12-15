@@ -209,6 +209,29 @@ class AccountPhaseTests(unittest.TestCase):
         self.assertEqual(len(attempts), 2)
         self.assertEqual(self.open_payloads, [])
 
+    def test_spike_strategy_enters_after_one_fresh_closed_candle(self):
+        from unittest.mock import patch
+        from datetime import datetime, timezone
+        from lab.immediate import build
+
+        def spike_feed(strategy):
+            bar_time = datetime.fromtimestamp(self.now - 60, timezone.utc).isoformat()
+            rows = [dict(openTime=bar_time, isOpen=False, open=3700, high=3704,
+                         low=3700, close=3704)]
+            return build(rows, self.now, strategy)
+
+        with patch("lab.account_phase.immediate.chart", side_effect=spike_feed) as source:
+            self.engine.start_selected((1, 2), self.settings(120), 120, 8, strategy="spike")
+            self.engine.step()
+            self.assertEqual(self.open_payloads, [])
+            self.now += 60
+            self.engine.step()
+            source.assert_called_with("spike")
+        self.assertEqual(self.engine.public(1)["entry_strategy"], "spike")
+        self.assertEqual(self.engine.public(1)["status"], "paired")
+        self.assertEqual([(role, payload["side"]) for role, payload in self.open_payloads],
+                         [("prop", "BUY"), ("personal", "SELL")])
+
     def test_select_accounts_block_excess_risk_and_reserve(self):
         with self.assertRaises(ValueError):
             self.engine.start_selected((1, 2), self.settings(121), 121, 8)
