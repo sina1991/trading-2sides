@@ -81,7 +81,7 @@ def quote(mt, symbol, report, demo, offset_minutes=None):
         tick = mt.symbol_info_tick(symbol)
         report["stage"] = "NO_TICK"
         if tick:
-            report.update(stage="INVALID_QUOTE", bid=tick.bid, ask=tick.ask)
+            report.update(stage="INVALID_QUOTE", bid=tick.bid, ask=tick.ask, tick_ms=getattr(tick, "time_msc", 0))
             if 0 < tick.bid <= tick.ask and math.isfinite(tick.ask) and tick.time > 0:
                 raw = time.time() - tick.time
                 report.update(stage="TICK_TIME", tick_age_seconds=round(raw, 3))
@@ -633,6 +633,10 @@ def execute(mt, c, op, p):
         )
     if op == "status":
         result = status(mt, p)
+        if result["state"] == "closed" and c.get("diagnostics"):
+            tick = mt.symbol_info_tick(p["symbol"])
+            if tick is not None and 0 < tick.bid <= tick.ask and math.isfinite(tick.ask):
+                result["observed_quote"] = dict(bid=tick.bid, ask=tick.ask, tick_ms=tick.time_msc)
         if c.get("manual_demo"):
             result.update(balance=a.balance, equity=a.equity)
         return result
@@ -675,11 +679,13 @@ def execute(mt, c, op, p):
         )
     account(mt, c)
     sent = time.time_ns() // 1000000
+    send_started = time.monotonic_ns()
     response = mt.order_send(request)
-    elapsed = time.time_ns() // 1000000 - sent
+    elapsed = (time.monotonic_ns() - send_started) / 1e6
     check(response is not None)
     record = dict(
         sent_ms=sent, duration_ms=elapsed, price=float(getattr(response, "price", 0)),
+        quote={k: report[k] for k in ("bid", "ask", "tick_ms") if k in report},
         code=int(response.retcode),
         order_id=int(response.order),
         deal=int(response.deal),
@@ -760,6 +766,41 @@ def run(mt, terminal, c, op, p):
         raise
     finally:
         mt.shutdown()
+
+
+def serve():
+    import MetaTrader5 as mt
+
+    connected_identity = None
+    for line in iter(lambda: sys.stdin.buffer.readline(32769), b""):
+        if len(line) > 32768:
+            raise ValueError("WORKER_INPUT")
+        terminal, identity, operation, payload = json.loads(line)
+        started = time.monotonic_ns()
+        try:
+            requested = (terminal, identity["login"], identity["server"], identity["password"])
+            info = mt.terminal_info() if connected_identity == requested else None
+            if not info or not info.connected:
+                if connected_identity is not None:
+                    mt.shutdown()
+                connected_identity = None
+                if not mt.initialize(terminal, login=int(identity["login"]), server=identity["server"],
+                                     password=identity["password"], timeout=8000, portable=True):
+                    raise ValidationError("MT5_CONNECT")
+                connected_identity = requested
+            current = account(mt, identity, probe=True)
+            validate(current.trade_mode == mt.ACCOUNT_TRADE_MODE_DEMO, "DEMO_ACCOUNT_REQUIRED")
+            result = execute(mt, identity, operation, payload)
+        except ValidationError as exc:
+            result = {"failure": str(exc)}
+            if str(exc) in ("TERMINAL_OFFLINE", "IDENTITY_MISMATCH", "NO_ACCOUNT"):
+                mt.shutdown()
+                connected_identity = None
+        except Exception:
+            result = {"failure": "MT5_CALL_UNCONFIRMED"}
+        result["worker_ms"] = round((time.monotonic_ns() - started) / 1e6, 3)
+        print(json.dumps(result, allow_nan=False), flush=True)
+    mt.shutdown()
 
 
 if __name__ == "__main__":

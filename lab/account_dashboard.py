@@ -19,10 +19,11 @@ from werkzeug.serving import make_server
 
 from .account_permissions import enable_demo
 from .account_phase import AccountPhase, ENTRY_STRATEGIES, PHASES
+from .persistent_mt5 import TerminalWorker
 from .phase_policy import form_defaults, trading_session
-from .broker import ProbeFailure, probe_error, run_snapshot
+from .broker import ProbeFailure, probe_error
 
-PREFIX = "/trading-2sides-next"
+PREFIX = "/trading-2sides-v040"
 VERSION = Path(__file__).with_name("ACCOUNT_DASHBOARD_VERSION").read_text().strip()
 POLL_SECONDS = 10
 FRESH_SECONDS = 30
@@ -142,6 +143,7 @@ class Accounts:
             raise RuntimeError("ACCOUNT_TERMINAL_NOT_CONFIGURED")
         login, server, credential, terminal = row
         with self.terminals.locks[terminal.casefold()]:
+            self.terminals.workers[terminal.casefold()].close()
             enable_demo(self.terminals.command, dict(
                 login=login, server=server, terminal=terminal,
                 password=self.vault.decrypt(credential).decode(),
@@ -170,7 +172,7 @@ class Accounts:
                              (login.strip(), server.strip())).fetchone()
         return row[0] if row else None
 
-    def poll(self):
+    def poll(self, excluded=()):
         with closing(sqlite3.connect(self.path)) as db:
             rows = db.execute("""
                 SELECT a.id, a.login, a.server, a.credential, a.quote, t.terminal, a.assignment_version
@@ -180,7 +182,7 @@ class Accounts:
         due = []
         for row in rows:
             quote = json.loads(row[4]) if row[4] else {}
-            if not 0 <= self.clock() - quote.get("checked", -POLL_SECONDS) < POLL_SECONDS:
+            if row[0] not in excluded and not 0 <= self.clock() - quote.get("checked", -POLL_SECONDS) < POLL_SECONDS:
                 due.append(row)
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(self._poll_one, due))
@@ -236,27 +238,33 @@ class SnapshotReader:
                     self.paths.setdefault(path.casefold(), path)
         self.command = command
         self.locks = {key: Lock() for key in self.paths}
-        self.source = Path(__file__).with_name("snapshot.py").read_text(encoding="utf-8")
+        self.workers = {key: TerminalWorker(command) for key in self.paths}
 
     def __call__(self, credentials):
         terminal = credentials.get("terminal")
         if terminal is None:
             return {"failure": "ACCOUNT_TERMINAL_NOT_CONFIGURED"}
-        with self.locks[terminal.casefold()]:
-            return run_snapshot(self.command + ["-c", self.source], [terminal, {
-                key: credentials[key] for key in ("login", "server", "password")
-            }])
+        return self._call(credentials, "probe", {})
+
+    def close(self):
+        for key, worker in self.workers.items():
+            with self.locks[key]:
+                worker.close()
+
+    def _call(self, credentials, operation, payload):
+        key = credentials["terminal"].casefold()
+        identity = {field: credentials[field] for field in ("login", "server", "password")}
+        identity["diagnostics"] = True
+        started = time.monotonic_ns()
+        with self.locks[key]:
+            dispatched = time.monotonic_ns()
+            result = self.workers[key].call([credentials["terminal"], identity, operation, payload])
+        result["transport_ms"] = round((time.monotonic_ns() - dispatched) / 1e6, 3)
+        result["queue_ms"] = round((dispatched - started) / 1e6, 3)
+        return result
 
     def trade(self, phase, role, credentials, operation, payload):
-        terminal = credentials["terminal"]
-        lock = self.locks.get(terminal.casefold())
-        if lock is None:
-            raise ValueError("Assigned terminal unavailable")
-        source = Path(__file__).with_name("mt5_worker.py").read_text(encoding="utf-8")
-        identity = {key: credentials[key] for key in ("login", "server", "password")}
-        identity["diagnostics"] = True
-        with lock:
-            result = run_snapshot(self.command, [terminal, identity, operation, payload], source=source)
+        result = self._call(credentials, operation, payload)
         if "failure" in result:
             failure = result["failure"]
             if failure == "INIT" and type(result.get("code")) is int:
@@ -279,7 +287,7 @@ def create(accounts, token, origin, phase=None):
         if not auth or auth.type != "basic" or auth.username != "operator" or not secrets.compare_digest(
             (auth.password or "").encode(), token.encode()
         ):
-            return Response(status=401, headers={"WWW-Authenticate": 'Basic realm="Two Sides Accounts"'})
+            return Response(status=401, headers={"WWW-Authenticate": 'Basic realm="Two Sides Trades 0.4.0"'})
         if request.method == "POST":
             if request.headers.get("Origin") != origin or request.mimetype != "application/x-www-form-urlencoded":
                 abort(403)
@@ -451,7 +459,7 @@ def create(accounts, token, origin, phase=None):
 
 def main():
     os.umask(0o077)
-    home = Path.home() / ".local/state/twosides-next"
+    home = Path.home() / ".local/state/twosides-v040"
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (home / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -470,24 +478,29 @@ def main():
 
         def watch():
             while not stop.is_set():
-                accounts.poll()
+                active = phase.phase_in_progress()
+                accounts.poll(phase.reserved() if active and phase.load(active)["status"] == "paired" else ())
                 stop.wait(1)
 
         def execute_phase():
             while not stop.is_set():
                 for i in PHASES:
                     phase.step(i)
-                stop.wait(1)
+                stop.wait(0.1 if any(phase.load(i)["status"] == "paired" for i in PHASES) else 0.5)
 
-        server = make_server("127.0.0.1", 8793, app, threaded=True)
+        server = make_server("127.0.0.1", 8794, app, threaded=True)
         worker = Thread(target=watch, daemon=True)
         worker.start()
-        Thread(target=execute_phase, daemon=True).start()
+        execution = Thread(target=execute_phase, daemon=True)
+        execution.start()
         try:
             server.serve_forever()
         finally:
             stop.set()
             server.server_close()
+            execution.join()
+            worker.join()
+            reader.close()
 
 
 if __name__ == "__main__":

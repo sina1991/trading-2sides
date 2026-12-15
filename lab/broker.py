@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 """Broker-backed phase state machine, isolated from the simulator and paper ledger."""
 
 import json, math, os, subprocess, threading, time
@@ -244,10 +245,16 @@ class Direct(Lab):
         s["status"] = r + "_pending"
         self.save(i, s, r + " " + op + " reserved")
         require(not self.cancel[i].is_set())
+        requested_ms = time.time_ns() // 1_000_000
+        started = time.monotonic_ns()
         ack = self.request(i, s, r, op, p)
+        ack.update(dispatch_ms=requested_ms, round_trip_ms=round((time.monotonic_ns() - started) / 1e6, 3),
+                   received_ms=time.time_ns() // 1_000_000)
+        if op == "close" and r == "personal" and "prop_detected_ms" in s["pair"]:
+            ack["detected_to_dispatch_ms"] = round((started - s["pair"]["prop_detected_ns"]) / 1e6, 3)
         s["pair"][r][op] = {
             k: ack[k]
-            for k in ("code", "order_id", "deal", "position", "volume", "reason", "attempts", "duration_ms", "entry_ms", "evidence", "confirm_ms", "price", "sent_ms", "stop_price", "target_price")
+            for k in ("code", "order_id", "deal", "position", "volume", "reason", "attempts", "duration_ms", "entry_ms", "evidence", "confirm_ms", "price", "sent_ms", "stop_price", "target_price", "quote", "worker_ms", "transport_ms", "queue_ms", "dispatch_ms", "round_trip_ms", "received_ms", "detected_to_dispatch_ms")
             if k in ack
         }
         require(ack["state"] in ("filled", "partial", "unconfirmed", "open", "closed"))
@@ -282,14 +289,20 @@ class Direct(Lab):
 
     def enter(self, i, s, stamp, side):
         require(s["count"] < 5 and s["losses"] < 2)
-        s.update(last=stamp, pair={}, preflight={})
+        s.update(last=stamp, pair={"signal_ms": stamp * 1000,
+                                   "signal_detected_ms": time.time_ns() // 1_000_000}, preflight={})
         s.pop("rollback_reserved", None)
-        for r in ROLES:
-            p = self.intent(i, s, r, OPPOSITE[side] if r == "prop" else side)
-            result = self.request(i, s, r, "check", dict(p, measure_margin=True))
-            s["preflight"][r] = result
-            self.save(i, s)
-            require(result["state"] == "ready")
+        s["stage"] = "parallel preflight"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pending = {
+                role: pool.submit(self.transport, i, role, s["accounts"][role], "check",
+                                  dict(self.intent(i, s, role, OPPOSITE[side] if role == "prop" else side),
+                                       measure_margin=True))
+                for role in ROLES
+            }
+            s["preflight"] = {role: future.result() for role, future in pending.items()}
+        self.save(i, s)
+        require(all(result["state"] == "ready" for result in s["preflight"].values()))
         s["count"] += 1
         self.save(i, s, "preflights ready")
         for r in ROLES:
@@ -324,10 +337,13 @@ class Direct(Lab):
         # No HPR dependency or balance polling before a time-critical exit.
         try:
             prop = self.request(i, s, "prop", "status", pair["prop"]["receipt"])
-            personal = self.request(
-                i, s, "personal", "status", pair["personal"]["receipt"]
-            )
-        except (OSError, subprocess.SubprocessError):
+            if prop["state"] == "closed":
+                pair["prop_detected_ms"] = time.time_ns() // 1_000_000
+                pair["prop_detected_ns"] = time.monotonic_ns()
+                pair["prop"]["observation"] = prop
+            else:
+                personal = self.request(i, s, "personal", "status", pair["personal"]["receipt"])
+        except (OSError, subprocess.SubprocessError, ProbeFailure):
             # Only retry observations, never a submission with unknown outcome.
             if not s.get("exit_only"):
                 s["quotes"][s["stage"].split()[0]]["connected"] = False
@@ -335,9 +351,9 @@ class Direct(Lab):
                 s["reason"] = "status unavailable: exit monitoring only"
                 self.save(i, s, s["reason"])
             return
-        for role, observation in zip(ROLES, (prop, personal)):
-            pair[role]["observation"] = observation
         if prop["state"] == "open":
+            pair["prop"]["observation"] = prop
+            pair["personal"]["observation"] = personal
             if personal["state"] == "closed" and personal.get("reason") == "sl" and pair["personal"]["receipt"].get("guard_loss"):
                 s.update(exit_only=True, reason="personal guard closed: waiting for prop exit")
                 s["stage"] = "personal guard closed"
@@ -360,12 +376,11 @@ class Direct(Lab):
                 self.save(i, s)
             return
         require(prop["state"] == "closed")
-        if personal["state"] == "open":
-            personal = self.order(
-                i, s, "personal", "close", pair["personal"]["receipt"]
-            )
+        # Close checks the exact receipt and returns history alone if already flat.
+        personal = self.order(i, s, "personal", "close", pair["personal"]["receipt"])
         require(personal["state"] == "closed")
         pair["personal"]["observation"] = personal
+        pair.pop("prop_detected_ns", None)
         s["stage"] = "exit chronology"
         early_guard = (personal["closed_at"] < prop["closed_at"] and
                        pair["personal"]["receipt"].get("guard_loss") and

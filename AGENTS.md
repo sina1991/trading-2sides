@@ -14,3 +14,10 @@ bash -n scripts/install.sh
 python3 -m py_compile server.py
 ```
 For releases update VERSION on main. The release workflow tests the installer twice before creating the tag and release for that commit.
+
+## موتور اجرای آزمایشی 0.4.0
+
+- دستور نصب و مسیر آزمون دمو در [راهنمای نسخهٔ 0.4.0](docs/PERFORMANCE-V040.md) آمده است. سرویس و حساب‌های دمو باید از نسخهٔ در حال اجرا مستقل باشند.
+- برای هر ترمینال یک Worker ماندگار وجود دارد. فقط همان حسابِ تأییدشدهٔ دمو اجازهٔ استفاده از Worker را دارد. عملیات ارسال بی‌پاسخ را تکرار نکنید و شواهد بروکر را بررسی کنید.
+- در تغییر مسیر خروج، تطبیق شناسهٔ پوزیشن، رزرو عملیات پیش از ارسال و ذخیرهٔ نتیجهٔ نامعلوم را حفظ کنید. زمان یکنواخت برای مدت اجرای داخلی است و زمان بروکر برای مقایسهٔ معامله‌ها باید به ساعت مشترک تبدیل شود.
+- برای تغییرات داشبورد و موتور، `python3 -m unittest discover -s tests -p test_account_dashboard.py` را اجرا کنید. نتیجهٔ تست محلی و آزمون زندهٔ MT5 را جداگانه گزارش کنید.

@@ -301,6 +301,19 @@ class AccountPhaseTests(unittest.TestCase):
         self.assertEqual(state["settings"]["prop"]["volume"], 0.09)
         self.assertEqual(state["settings"]["prop"]["sl"], 108)
 
+    def test_closed_prop_dispatches_personal_close_without_extra_status_request(self):
+        from unittest.mock import patch
+
+        state = self.engine.load(1)
+        state["pair"] = {"prop": {"receipt": {}}, "personal": {"receipt": {}}}
+        with patch.object(self.engine, "request", return_value={"state": "closed"}) as request:
+            with patch.object(self.engine, "order", side_effect=RuntimeError("exit dispatched")) as order:
+                with self.assertRaisesRegex(RuntimeError, "exit dispatched"):
+                    self.engine.monitor(1, state)
+        request.assert_called_once_with(1, state, "prop", "status", {})
+        order.assert_called_once_with(1, state, "personal", "close", {})
+        self.assertIn("prop_detected_ms", state["pair"])
+
     def test_select_accounts_block_excess_risk_and_reserve(self):
         with self.assertRaises(ValueError):
             self.engine.start_selected((1, 2), self.settings(121), 121, 8)
@@ -461,6 +474,31 @@ class WorkerDiagnosticTests(unittest.TestCase):
         self.assertEqual(run(mt, "slot", identity, "ready", payload), {"failure": "OPEN_POSITIONS"})
         mt.order_send.assert_not_called()
 
+    def test_persistent_worker_reuses_process_and_never_replays_timeout(self):
+        import subprocess
+        import sys
+        from lab.persistent_mt5 import TerminalWorker
+
+        worker = TerminalWorker([sys.executable])
+        self.addCleanup(worker.close)
+        worker.source = """
+def serve():
+    import json, os, sys, time
+    for line in sys.stdin.buffer:
+        payload = json.loads(line)
+        if payload == "timeout":
+            time.sleep(10)
+        print(json.dumps({"pid": os.getpid(), "payload": payload}), flush=True)
+"""
+        first = worker.call("one")
+        second = worker.call("two")
+        self.assertEqual(first["pid"], second["pid"])
+        self.assertEqual(second["payload"], "two")
+        with self.assertRaises(subprocess.TimeoutExpired):
+            worker.call("timeout", timeout=0.1)
+        self.assertIsNone(worker.process)
+        self.assertEqual(worker.call("next")["payload"], "next")
+
     def test_dashboard_transport_adds_account_role_to_worker_failure(self):
         from unittest.mock import patch
         from lab.broker import ProbeFailure
@@ -468,7 +506,7 @@ class WorkerDiagnosticTests(unittest.TestCase):
         path = r"C:\Accounts\Slot01\terminal64.exe"
         reader = SnapshotReader([{"terminal": path}], [])
         credential = dict(terminal=path, login="2", server="Broker-B", password="fixture-secret")
-        with patch("lab.account_dashboard.run_snapshot", return_value={"failure": "INIT", "code": -10005}):
+        with patch("lab.persistent_mt5.TerminalWorker.call", return_value={"failure": "INIT", "code": -10005}):
             with self.assertRaisesRegex(ProbeFailure, r"personal: INIT \(-10005\)"):
                 reader.trade(1, "personal", credential, "ready", {})
 
