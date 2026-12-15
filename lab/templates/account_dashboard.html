@@ -41,6 +41,13 @@
 <p id="terminal-status" role="status"></p>
 <button type="submit" disabled>ذخیرهٔ تخصیص</button>
 </form>
+{% if phase_available %}
+<form id="enable-demo" method="post" data-action="{{url_for('enable_demo_account', account_id=0)}}">
+<input type="hidden" name="csrf" value="{{csrf}}">
+<button type="submit">فعال‌سازی Algo Trading حساب دمو</button>
+<p id="demo-status" role="status"></p>
+</form>
+{% endif %}
 <form id="remove-account" method="post" data-action="{{url_for('remove_account', account_id=0)}}">
 <input type="hidden" name="csrf" value="{{csrf}}">
 <input type="hidden" name="login">
