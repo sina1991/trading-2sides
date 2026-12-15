@@ -6,6 +6,31 @@ const fields = document.querySelector('#account-fields');
 const removal = document.querySelector('#remove-account');
 const assignment = document.querySelector('#assign-terminal');
 const terminalStatus = document.querySelector('#terminal-status');
+const demoForm = document.querySelector('#enable-demo');
+const demoStatus = document.querySelector('#demo-status');
+demoForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = demoForm.querySelector('button');
+    const target = demoForm.action;
+    button.disabled = true;
+    demoStatus.textContent = 'در حال بررسی و فعال‌سازی معاملات الگوریتمی…';
+    try {
+        const response = await fetch(target, {
+            method: 'POST',
+            body: new URLSearchParams(new FormData(demoForm)),
+        });
+        const result = await response.json();
+        if (demoForm.action === target) {
+            demoStatus.textContent = result.enabled
+                ? 'فعال بودن Algo Trading در MT5 تأیید شد.'
+                : 'فعال‌سازی انجام نشد · ' + result.error;
+        }
+    } catch {
+        if (demoForm.action === target) demoStatus.textContent = 'دریافت نتیجهٔ فعال‌سازی ناموفق بود.';
+    } finally {
+        button.disabled = false;
+    }
+});
 let detailsRequest;
 dialog.addEventListener('close', () => detailsRequest?.abort());
 document.querySelector('#close-details').addEventListener('click', () => dialog.close());
@@ -40,6 +65,10 @@ async function showDetails(account) {
         form.action = form.dataset.action.replace('/0/' + action, '/' + account.id + '/' + action);
         form.elements.login.value = account.login;
         form.elements.broker.value = account.broker;
+    }
+    if (demoForm) {
+        demoForm.action = demoForm.dataset.action.replace('/0/enable-demo', '/' + account.id + '/enable-demo');
+        demoStatus.textContent = '';
     }
     detailsRequest?.abort();
     detailsRequest = new AbortController();
