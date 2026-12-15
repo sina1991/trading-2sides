@@ -18,7 +18,7 @@ from flask import Flask, abort, g, jsonify, redirect, render_template, request, 
 from werkzeug.serving import make_server
 
 from .account_permissions import enable_demo
-from .account_phase import AccountPhase, PHASE
+from .account_phase import AccountPhase, ENTRY_STRATEGIES, PHASE
 from .phase_policy import form_defaults, trading_session
 from .broker import ProbeFailure, probe_error, run_snapshot
 
@@ -376,7 +376,7 @@ def create(accounts, token, origin, phase=None):
         def page(error=None, quotes=None):
             return render_template("account_phase.html", csrf=csrf, state=phase.public(PHASE),
                                    choices=accounts.public(eligible_only=True), reports=phase.reports(), error=error,
-                                   defaults=defaults, values=values, quotes=quotes or {},
+                                   defaults=defaults, values=values, quotes=quotes or {}, strategies=ENTRY_STRATEGIES,
                                    session=trading_session(phase.clock()))
         if request.method == "POST":
             try:
@@ -405,7 +405,7 @@ def create(accounts, token, origin, phase=None):
                     if action == "preview":
                         return page(quotes=phase.preview(ids, settings, request.form["stop_distance"], manual))
                     phase.start_selected(ids, settings, request.form["stop_distance"], request.form["target_percent"],
-                                         manual=manual)
+                                         manual=manual, strategy=request.form.get("entry_strategy", "immediate"))
                 elif action == "stop":
                     phase.stop(PHASE)
                 elif action == "inspect":
