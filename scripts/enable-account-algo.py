@@ -1,5 +1,7 @@
 """Enable Algo Trading in one existing dashboard terminal, from the VPS."""
 
+import csv
+import io
 import json
 import os
 from pathlib import Path
@@ -84,10 +86,46 @@ def focus_terminal(x11, window):
                      f"focused={focused or 'none'}, active={active or 'none'}; no key sent")
 
 
+def find_algo_button(tsv):
+    words = []
+    for row in csv.DictReader(io.StringIO(tsv), delimiter="\t"):
+        text = row["text"].strip().casefold()
+        if text in ("algo", "trading") and int(row["top"]) < 130 and float(row["conf"]) >= 55:
+            words.append((text, *(int(row[key]) for key in ("left", "top", "width", "height"))))
+    matches = set()
+    for word, x, y, width, height in words:
+        if word != "algo":
+            continue
+        for other, tx, ty, tw, th in words:
+            if other == "trading" and abs(y - ty) <= 8 and 0 <= tx - x - width <= 30:
+                matches.add(((x + tx + tw) // 2, (y + height // 2 + ty + th // 2) // 2))
+    if len(matches) != 1:
+        raise SystemExit("Could not identify one Algo Trading toolbar button; no click sent")
+    return matches.pop()
+
+
+def toolbar_button(user_command, environment, window):
+    for binary in ("import", "tesseract"):
+        if shutil.which(binary) is None:
+            raise SystemExit("Install imagemagick and tesseract-ocr on the VPS first")
+    screenshot = subprocess.run(
+        user_command + ["import", "-window", window, "png:-"], env=environment,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8,
+    )
+    if screenshot.returncode != 0:
+        raise SystemExit("Could not read the selected MT5 window; no click sent")
+    recognized = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "11", "tsv"],
+                                input=screenshot.stdout, capture_output=True, timeout=8)
+    if recognized.returncode != 0:
+        raise SystemExit("Could not read the MT5 toolbar; no click sent")
+    return find_algo_button(recognized.stdout.decode())
+
+
 def main():
-    if os.geteuid() != 0 or len(sys.argv) != 2:
-        raise SystemExit("Usage: run as root with the registered account number or --windows")
-    login = sys.argv[1]
+    toolbar = len(sys.argv) == 3 and sys.argv[1] == "--toolbar"
+    if os.geteuid() != 0 or not (len(sys.argv) == 2 or toolbar):
+        raise SystemExit("Usage: run as root with [--toolbar] ACCOUNT or --windows")
+    login = sys.argv[-1]
     show_windows = login == "--windows"
     if not show_windows and not re.fullmatch(r"[1-9][0-9]{0,18}", login):
         raise SystemExit("Expected a registered account number or --windows")
@@ -186,13 +224,18 @@ finally:
                     raise SystemExit("Openbox did not start on the private X display")
                 time.sleep(0.15)
         focus_terminal(x11, window)
+        location = toolbar_button(user_command, inherited, window) if toolbar else None
         if x11("getwindowfocus").stdout.strip() != window:
-            raise SystemExit("Keyboard focus changed before sending Ctrl+E; no key sent")
-        if x11("key", "--clearmodifiers", "ctrl+e").returncode:
+            raise SystemExit("Keyboard focus changed; no action sent")
+        if location is not None:
+            x, y = location
+            if x11("mousemove", "--window", window, str(x), str(y), "click", "1").returncode:
+                raise SystemExit("Could not click the verified Algo Trading toolbar button")
+        elif x11("key", "--clearmodifiers", "ctrl+e").returncode:
             raise SystemExit("Could not send Ctrl+E")
         time.sleep(1)
         if not permissions():
-            raise SystemExit("Algo Trading remains disabled; the key will not be sent a second time")
+            raise SystemExit("Algo Trading remains disabled; no second action sent")
         print(f"{login}: Algo Trading enabled, verified from MT5")
     finally:
         if manager is not None and manager.poll() is None:
