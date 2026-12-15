@@ -317,3 +317,36 @@ class AccountPhaseTests(unittest.TestCase):
                                        manual=dict(side="BUY", stop=2990, take=3005))
         self.engine.archive()
         self.assertEqual(self.engine.public(1)["status"], "setup")
+
+
+class WorkerDiagnosticTests(unittest.TestCase):
+    def test_terminal_validation_reports_the_exact_blocking_condition(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from lab.mt5_worker import run
+
+        mt = Mock()
+        mt.initialize.return_value = True
+        mt.terminal_info.return_value = SimpleNamespace(connected=True, trade_allowed=True, tradeapi_disabled=True)
+        mt.account_info.return_value = SimpleNamespace(login=5, server="Broker-A", trade_allowed=True,
+                                                        trade_expert=True)
+        identity = dict(login="5", server="Broker-A", password="fixture-secret", diagnostics=True)
+        payload = dict(symbol="XAUUSD", contract_report=True)
+        self.assertEqual(run(mt, "slot", identity, "ready", payload),
+                         {"failure": "EXTERNAL_PYTHON_API_DISABLED"})
+        mt.terminal_info.return_value.tradeapi_disabled = False
+        mt.positions_get.return_value = (object(),)
+        mt.orders_get.return_value = ()
+        self.assertEqual(run(mt, "slot", identity, "ready", payload), {"failure": "OPEN_POSITIONS"})
+        mt.order_send.assert_not_called()
+
+    def test_dashboard_transport_adds_account_role_to_worker_failure(self):
+        from unittest.mock import patch
+        from lab.broker import ProbeFailure
+
+        path = r"C:\Accounts\Slot01\terminal64.exe"
+        reader = SnapshotReader([{"terminal": path}], [])
+        credential = dict(terminal=path, login="2", server="Broker-B", password="fixture-secret")
+        with patch("lab.account_dashboard.run_snapshot", return_value={"failure": "INIT", "code": -10005}):
+            with self.assertRaisesRegex(ProbeFailure, r"personal: INIT \(-10005\)"):
+                reader.trade(1, "personal", credential, "ready", {})

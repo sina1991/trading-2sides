@@ -18,7 +18,7 @@ from werkzeug.serving import make_server
 
 from .account_phase import AccountPhase, PHASE
 from .phase_policy import form_defaults, trading_session
-from .broker import probe_error, run_snapshot
+from .broker import ProbeFailure, probe_error, run_snapshot
 
 PREFIX = "/trading-2sides-next"
 VERSION = Path(__file__).with_name("ACCOUNT_DASHBOARD_VERSION").read_text().strip()
@@ -236,8 +236,15 @@ class SnapshotReader:
             raise ValueError("Assigned terminal unavailable")
         source = Path(__file__).with_name("mt5_worker.py").read_text(encoding="utf-8")
         identity = {key: credentials[key] for key in ("login", "server", "password")}
+        identity["diagnostics"] = True
         with lock:
-            return run_snapshot(self.command + ["-c", source], [terminal, identity, operation, payload])
+            result = run_snapshot(self.command + ["-c", source], [terminal, identity, operation, payload])
+        if "failure" in result:
+            failure = result["failure"]
+            if failure == "INIT" and type(result.get("code")) is int:
+                failure = f"INIT ({result['code']})"
+            raise ProbeFailure(f"{role}: {failure}")
+        return result
 
 
 def create(accounts, token, origin, phase=None):

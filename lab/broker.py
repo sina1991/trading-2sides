@@ -201,6 +201,9 @@ class Direct(Lab):
                         )["state"]
                         == "ready"
                     )
+            except ProbeFailure:
+                self.save(i, s, "start blocked: broker validation")
+                raise
             except Exception:
                 self.save(i, s, "start blocked: check HPR, symbol and open exposure")
                 raise ValueError("preflight failed") from None

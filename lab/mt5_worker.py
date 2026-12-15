@@ -14,26 +14,38 @@ def check(ok):
         raise ValueError("unconfirmed broker state")
 
 
+class ValidationError(ValueError):
+    pass
+
+
+def validate(condition, code):
+    if not condition:
+        raise ValidationError(code)
+
+
 def account(mt, c, *, probe=False):
     info = mt.terminal_info()
     a = mt.account_info()
-    if not info or not info.connected or not a:
+    if not c.get("diagnostics") and (not info or not info.connected or not a):
         raise ConnectionError()
+    validate(info is not None and info.connected, "TERMINAL_OFFLINE")
+    validate(a is not None, "NO_ACCOUNT")
     if c.get("manual_demo"):
         check(a.trade_mode == mt.ACCOUNT_TRADE_MODE_DEMO and a.server == "MetaQuotes-Demo"
               and a.currency == "USD")
+    validate(str(a.login) == c["login"] and a.server == c["server"], "IDENTITY_MISMATCH")
     if not probe:
-        check(info.trade_allowed and not info.tradeapi_disabled)
-        check(a.trade_allowed and a.trade_expert)
-    check(
-        str(a.login) == c["login"]
-        and a.server == c["server"]
-    )
+        validate(not info.tradeapi_disabled, "EXTERNAL_PYTHON_API_DISABLED")
+        validate(info.trade_allowed, "TERMINAL_TRADING_DISABLED")
+        validate(a.trade_allowed and a.trade_expert, "ACCOUNT_TRADING_DISABLED")
     return a
 
 
 def empty(mt):
-    check(mt.positions_get() == () and mt.orders_get() == ())
+    positions, orders = mt.positions_get(), mt.orders_get()
+    validate(positions is not None and orders is not None, "EXPOSURE_UNAVAILABLE")
+    validate(positions == (), "OPEN_POSITIONS")
+    validate(orders == (), "PENDING_ORDERS")
 
 
 def price_for_cash(mt, kind, p, entry, cash, sign, meta):
@@ -92,16 +104,17 @@ def quote(mt, symbol, report, demo):
 def bracket_values(mt, p, entry, kind, meta):
     bracket = p["bracket"]
     buy = kind == mt.ORDER_TYPE_BUY
-    check(bracket["side"] == ("BUY" if buy else "SELL"))
+    validate(bracket["side"] == ("BUY" if buy else "SELL"), "BRACKET_DIRECTION")
     stop, take = bracket["stop"], bracket["take"]
     for price in (stop, take):
-        check(math.isfinite(price) and price > 0 and meta.trade_tick_size > 0
-              and abs(price / meta.trade_tick_size - round(price / meta.trade_tick_size)) < 1e-7)
-    check(stop < entry < take if buy else take < entry < stop)
+        validate(math.isfinite(price) and price > 0 and meta.trade_tick_size > 0
+                 and abs(price / meta.trade_tick_size - round(price / meta.trade_tick_size)) < 1e-7,
+                 "BRACKET_PRICE_GRID")
+    validate(stop < entry < take if buy else take < entry < stop, "BRACKET_WRONG_SIDE")
     loss = mt.order_calc_profit(kind, p["symbol"], p["volume"], entry, stop)
     profit = mt.order_calc_profit(kind, p["symbol"], p["volume"], entry, take)
-    check(loss is not None and profit is not None
-          and math.isfinite(loss) and math.isfinite(profit) and loss < 0 < profit)
+    validate(loss is not None and profit is not None
+             and math.isfinite(loss) and math.isfinite(profit) and loss < 0 < profit, "BRACKET_ESTIMATE_UNAVAILABLE")
     return -loss, profit
 
 
@@ -404,18 +417,17 @@ def confirm_demo(mt, c, p, req, record, closing):
 
 def configuration(mt, a, p, *, require_trade=False):
     symbols = mt.symbols_get()
-    if symbols is None:
-        raise ValueError("symbol inventory unavailable")
+    validate(symbols is not None, "SYMBOL_INVENTORY_UNAVAILABLE")
     names = sorted({item.name for item in symbols
                     if item.currency_base == "XAU" and item.currency_profit == "USD"})
     result = dict(state="configuration", symbols=names, currency=a.currency)
     symbol = p["symbol"]
     if symbol not in names:
-        check(not require_trade)
+        validate(not require_trade, "XAUUSD_SYMBOL_NOT_AVAILABLE")
         return result
     meta = mt.symbol_info(symbol)
-    check(meta and math.isfinite(meta.trade_contract_size) and meta.trade_contract_size > 0)
-    check(meta.volume_step > 0 and meta.volume_min > 0 and meta.volume_max >= meta.volume_min)
+    validate(meta and math.isfinite(meta.trade_contract_size) and meta.trade_contract_size > 0, "SYMBOL_SPEC_UNAVAILABLE")
+    validate(meta.volume_step > 0 and meta.volume_min > 0 and meta.volume_max >= meta.volume_min, "VOLUME_SPEC_INVALID")
     result.update(contract_size=meta.trade_contract_size, base_asset=meta.currency_base,
                   quote_asset=meta.currency_profit, minimum=meta.volume_min,
                   maximum=meta.volume_max, step=meta.volume_step)
@@ -423,23 +435,25 @@ def configuration(mt, a, p, *, require_trade=False):
     valid_volume = (math.isfinite(volume) and meta.volume_min <= volume <= meta.volume_max
                     and abs(volume / meta.volume_step - round(volume / meta.volume_step)) < 1e-7)
     if require_trade:
-        check(valid_volume)
+        validate(valid_volume, "VOLUME_OUTSIDE_BROKER_GRID")
     if valid_volume and p.get("bracket") is not None:
-        check(mt.symbol_select(symbol, True))
+        validate(mt.symbol_select(symbol, True), "SYMBOL_SELECT_FAILED")
         tick = mt.symbol_info_tick(symbol)
-        check(tick and 0 < tick.bid <= tick.ask)
+        validate(tick and 0 < tick.bid <= tick.ask, "QUOTE_UNAVAILABLE")
         buy = p["bracket"]["side"] == "BUY"
         kind = mt.ORDER_TYPE_BUY if buy else mt.ORDER_TYPE_SELL
         result["stop_cash"], result["take_cash"] = bracket_values(
             mt, dict(p, volume=volume), tick.ask if buy else tick.bid, kind, meta)
     if valid_volume and p.get("stop_distance") is not None:
         distance = float(p["stop_distance"])
-        check(math.isfinite(distance) and distance > 0 and mt.symbol_select(symbol, True))
+        validate(math.isfinite(distance) and distance > 0, "STOP_DISTANCE_INVALID")
+        validate(mt.symbol_select(symbol, True), "SYMBOL_SELECT_FAILED")
         tick = mt.symbol_info_tick(symbol)
-        check(tick and tick.bid > distance and tick.ask > 0)
+        validate(tick and 0 < tick.bid <= tick.ask, "QUOTE_UNAVAILABLE")
+        validate(tick.bid > distance, "STOP_DISTANCE_INVALID")
         values = (mt.order_calc_profit(mt.ORDER_TYPE_BUY, symbol, volume, tick.ask, tick.ask - distance),
                   mt.order_calc_profit(mt.ORDER_TYPE_SELL, symbol, volume, tick.bid, tick.bid + distance))
-        check(all(value is not None and math.isfinite(value) and value < 0 for value in values))
+        validate(all(value is not None and math.isfinite(value) and value < 0 for value in values), "STOP_ESTIMATE_UNAVAILABLE")
         result["stop_cash"] = max(-value for value in values)
     return result
 
@@ -491,7 +505,7 @@ def execute(mt, c, op, p):
         return dict(state="exposure", positions=len(positions), orders=len(orders))
     if op == "ready":
         empty(mt)
-        check(p["symbol"] and mt.symbol_select(p["symbol"], True))
+        validate(p["symbol"] and mt.symbol_select(p["symbol"], True), "SYMBOL_SELECT_FAILED")
         if p.get("contract_report") is True:
             report = configuration(mt, a, p, require_trade=True)
             report["state"] = "ready"
@@ -613,8 +627,15 @@ def run(mt, terminal, c, op, p):
                 return {"failure": "NO_ACCOUNT"}
             if str(a.login) != c["login"] or a.server != c["server"]:
                 return {"failure": "IDENTITY_MISMATCH"}
+        if not initialized and c.get("diagnostics"):
+            code = mt.last_error()[0]
+            return {"failure": "INIT", "code": code if type(code) is int else 0}
         check(initialized)
         return execute(mt, c, op, p)
+    except ValidationError as exc:
+        if c.get("diagnostics"):
+            return {"failure": str(exc)}
+        raise
     finally:
         mt.shutdown()
 
