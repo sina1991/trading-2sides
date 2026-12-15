@@ -118,7 +118,8 @@ def create(lab, token, operator=None):
     @app.get(prefix + "/")
     def overview():
         return render_template(
-            "index.html", phases={i: lab.public(i) for i in (1, 2, 3)}, csrf=csrf
+            "dashboard.html" if getattr(lab, "clean_dashboard", False) is True else "index.html",
+            phases={i: lab.public(i) for i in (1, 2, 3)}, csrf=csrf
         )
 
     @app.get(prefix + "/demo")
@@ -218,8 +219,9 @@ def create(lab, token, operator=None):
                 )
             return redirect(request.path, 303)
         return render_template(
-            "index.html", phases={i: lab.public(i)}, current=i, csrf=csrf,
-            registered_accounts=lab.registered_accounts() if getattr(lab, "chain", False) else ()
+            "dashboard.html" if getattr(lab, "clean_dashboard", False) is True else "index.html",
+            phases={i: lab.public(i)}, current=i, csrf=csrf,
+            registered_accounts=lab.registered_accounts() if getattr(lab, "chain", False) is True else ()
         )
 
     return app

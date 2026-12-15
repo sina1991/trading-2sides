@@ -1,3 +1,7 @@
+# Unreleased · clean demo dashboard
+
+قالب تازه برای Chain و شروع با دفتر خالی dashboard.sqlite، جدا از direct.sqlite.
+
 # Unreleased · account dashboard
 
 ثبت و تست حساب از Overview و انتخاب حساب ثبت‌شده در صفحه فاز.

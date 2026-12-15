@@ -50,7 +50,7 @@ try:
         response=session.getresponse()
         phase=response.read().decode()
         if response.status!=200: raise SystemExit("Cannot verify phase one")
-        if "توقف برای بررسی" in phase or "آماده‌سازی" in phase:
+        if any(label in phase for label in ("توقف برای بررسی", "آماده‌سازی", "پاس شد", "پایان فاز", "اتمام موجودی شخصی")):
             csrf=re.search(r'name=csrf value="([^"]+)"',phase)
             if not csrf: raise SystemExit("Missing form token")
             for role in ("prop","personal"):

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+{% if not current or phases[current].status != 'setup' %}<meta http-equiv="refresh" content="15">{% endif %}
+<title>Two Sides Trades · داشبورد دمو</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101722;color:#edf2f8;font:15px/1.8 Tahoma,sans-serif}main{max-width:980px;margin:auto;padding:20px}h1,h2,h3,p{margin:0 0 10px}nav,.actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}section,article,details{border:1px solid #35465b;border-radius:12px;padding:14px;margin:12px 0;background:#192434}.accounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.accounts article{margin:0;background:#121d2c}a,button,input,select{font:inherit;color:inherit;border:1px solid #637b95;border-radius:7px;padding:6px 10px;background:#17263a}a{text-decoration:none;display:inline-block}button,summary{cursor:pointer}.primary,[aria-current=page]{background:#20685c}label{display:block;margin:6px 0}input:not([type=hidden]):not([type=checkbox]),select{max-width:100%;width:100%}form{margin:8px 0}button:disabled{opacity:.55}.ok{color:#8ce4bb}.bad{color:#ffb4a9}table{width:100%;border-collapse:collapse}th,td{text-align:right;border-bottom:1px solid #35465b;padding:6px}.ledger{overflow:auto}
+</style>
+{% macro hidden(action,role='') %}<input type=hidden name=csrf value="{{csrf}}"><input type=hidden name=action value="{{action}}"><input type=hidden name=role value="{{role}}">{% endmacro %}
+{% set labels={'setup':'آماده‌سازی','armed':'منتظر سیگنال','paired':'جفت باز','day_limit':'توقف تا روز بعد','review':'توقف برای بررسی','ended':'پایان فاز','passed':'پاس شد','exhausted':'اتمام موجودی شخصی'} %}
+<main>
+<header><h1>Two Sides Trades</h1><p>MT5 · زنجیرهٔ سه فاز دمو · {{lab_version}} · داشبورد جدید</p></header>
+<nav aria-label="صفحات">
+<a href="{{url_for('overview')}}" {% if not current %}aria-current="page"{% endif %}>نمای کلی · Overview</a>
+{% for n in (1,2,3) %}<a href="{{url_for('phase',i=n)}}" {% if current==n %}aria-current="page"{% endif %}>فاز {{n}}</a>{% endfor %}
+</nav>
+{% for i,s in phases.items() %}
+<section>
+<h2>فاز {{i}} · {{labels.get(s.status,s.status)}}</h2>
+<p>هدف {{s.policy.target_percent}}٪ · جفت {{s.count}} از ۵</p>
+{% if s.status in ('passed','ended','exhausted') %}
+<h3 class="{{'ok' if s.prop_passed else 'bad'}}">{{'حساب پراپ پاس شد' if s.prop_passed else 'حساب پراپ فاز را پاس نکرد (Fail)'}}</h3>
+<p>پراپ <bdi>{{s.result_accounts.get('prop','—')}}</bdi> · شخصی <bdi>{{s.result_accounts.get('personal','—')}}</bdi></p>
+{% if s.status=='passed' and i<3 %}<p>برای ادامه با این حساب‌ها، شماره‌ها را در فاز {{i+1}} انتخاب کنید.</p><a class="primary" href="{{url_for('phase',i=i+1)}}">رفتن به فاز {{i+1}}</a>{% endif %}
+{% endif %}
+{% if s.status in ('passed','ended','exhausted','review','armed','day_limit') %}
+<form method=post action="{{url_for('phase',i=i)}}">{{hidden('chain_reset')}}<button name=confirm value=demo>شروع مجدد فاز {{i}}</button></form>
+{% elif s.status=='paired' %}<p>شروع مجدد پس از تأیید خروج جفت در دسترس است.</p>{% endif %}
+{% if s.reason %}<p role="status"><bdi>{{s.reason}}</bdi></p>{% endif %}
+<div class="accounts">
+{% for role,name in (('prop','پراپ'),('personal','شخصی')) %}
+{% set a=s.accounts.get(role) %}{% set q=s.quotes.get(role) %}
+<article><h3>{{name}}</h3>
+<p><bdi>{{a.number if a else 'حساب ثبت نشده'}}</bdi> · {{'متصل' if q and q.connected else 'اتصال تأیید نشده'}}</p>
+<p>موجودی <bdi>{{q.balance if q and q.connected else '—'}}</bdi> · اکوییتی <bdi>{{q.equity if q and q.connected else '—'}}</bdi></p>
+{% if q %}<p>آخرین بررسی <bdi>{{q.checked|utc}}</bdi></p>{% endif %}
+{% if not current %}
+{% if a %}<form method=post action="{{url_for('phase',i=i)}}">{{hidden('chain_test_account',role)}}<button>تست اتصال {{name}}</button></form>{% endif %}
+{% if s.status=='setup' %}
+<details {% if not a %}open{% endif %}><summary>{{'ثبت حساب جایگزین' if a else 'ثبت حساب دمو'}}</summary>
+<form method=post action="{{url_for('phase',i=i)}}" autocomplete=off>
+{{hidden('register',role)}}<label>شماره حساب<input name=login inputmode=numeric required></label>
+<input type=hidden name=server value="MetaQuotes-Demo">
+<label>رمز معاملاتی MT5<input type=password name=password autocomplete=new-password required></label><button>ثبت حساب دمو</button>
+</form></details>
+{% endif %}
+{% elif s.status=='setup' and registered_accounts %}
+<form method=post>{{hidden('chain_select',role)}}<label>حساب ثبت‌شده<select name=login required><option value="">انتخاب حساب</option>{% for login in registered_accounts %}<option value="{{login}}">{{login}}</option>{% endfor %}</select></label><button>انتخاب حساب {{name}}</button></form>
+{% endif %}
+</article>
+{% endfor %}
+</div>
+{% if current %}
+{% if s.status=='setup' %}
+<p>ثبت حساب و تست اتصال در <a href="{{url_for('overview')}}">Overview</a></p>
+<form method=post>{{hidden('start')}}<button class="primary" name=execute value=broker {% if s.accounts|length!=2 %}disabled{% endif %}>شروع فاز و ارسال خودکار سفارش به بروکر</button></form>
+{% endif %}
+{% if s.status in ('armed','paired','day_limit') %}<form method=post>{{hidden('stop')}}<button>توقف و ارجاع به بررسی</button></form>{% endif %}
+<details class="ledger" {% if s.status in ('setup','paired','review') %}open{% endif %}><summary>دفتر فاز و وضعیت اجرا</summary>{% include 'chain.html' %}</details>
+<details><summary>رویدادها</summary>{% for t,msg in s.history[-20:]|reverse %}<p><bdi>{{t|utc}} · {{msg}}</bdi></p>{% endfor %}</details>
+{% else %}<p><a href="{{url_for('phase',i=i)}}">مدیریت فاز {{i}}</a></p>
+{% if s.status=='day_limit' %}<p>ورود بعدی پس از تغییر روز بروکر فعال می‌شود.</p>{% endif %}
+{% if s.target %}<p>هدف پراپ {{s.target}} · TP موردنیاز بعدی {{s.required_tp}} USD</p>{% endif %}
+{% if s.inspection %}<p>{{'هر دو حساب خالی‌اند' if s.inspection.empty else 'خالی بودن حساب‌ها تأیید نشد'}}</p>{% endif %}{% if s.binding_error %}<p class="bad"><bdi>{{s.binding_error.role}} · {{s.binding_error.code}}</bdi></p>{% endif %}{% endif %}
+</section>
+{% endfor %}
+</main>
+</html>

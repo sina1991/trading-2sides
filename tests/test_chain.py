@@ -622,3 +622,19 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(submit("chain_select", login="102").status_code, 303)
         self.assertEqual(self.lab.load(2)["accounts"]["personal"]["login"], "102")
         self.assertFalse(any(mt.sent for mt in self.mt.values()))
+
+    def test_new_dashboard_database_has_no_legacy_data(self):
+        old = self.lab.load(1)
+        old["status"] = "passed"
+        self.lab.save(1, old)
+        clean = Chain(self.path.with_name("dashboard.sqlite"), self.key, transport=self.call)
+        self.addCleanup(clean.db.close)
+        token = "operator-token"
+        page = create(clean, token).test_client().get(
+            "/", base_url="http://127.0.0.1:8792", auth=("operator", token))
+        self.assertIn("داشبورد جدید", page.text)
+        self.assertNotIn("حساب پراپ پاس شد", page.text)
+        for i in (1, 2, 3):
+            state = clean.load(i)
+            self.assertEqual((state["status"], state["accounts"], state["count"]), ("setup", {}, 0))
+        self.assertEqual(self.lab.load(1)["status"], "passed")

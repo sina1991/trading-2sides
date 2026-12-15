@@ -63,6 +63,8 @@ def main():
             os.environ.setdefault(f"MT5_{phase}_{role.upper()}",
                                   f"C:\\Phase{phase}{role}\\terminal64.exe")
     entry = {"probe": "lab.probe", "direct": "lab.direct", "chain": "lab.chain", "paper": "lab.app"}
+    if os.getenv("TWOSIDES_ENTRY") == "chain":
+        os.environ["TWOSIDES_CHAIN_LEDGER"] = "dashboard.sqlite"
     os.execv(
         sys.executable,
         [

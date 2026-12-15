@@ -41,6 +41,7 @@ def transport(i, role, credentials, op, payload):
 
 
 class Chain(Direct):
+    clean_dashboard = True
     chain = True
 
     def __init__(self, path, key, **kwargs):
@@ -521,4 +522,4 @@ class Chain(Direct):
 
 
 if __name__ == "__main__":
-    main(Chain, "direct.sqlite")
+    main(Chain, "dashboard.sqlite")

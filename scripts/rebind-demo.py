@@ -29,7 +29,14 @@ def digest(login):
 def read_states():
     from cryptography.fernet import Fernet
     key = Fernet(Path("/etc/twosides-lab/vault").read_bytes().strip())
-    db = HOME_DIR / ".local/state/twosides-lab/direct.sqlite"
+    pid = subprocess.check_output(
+        ["systemctl", "show", "-p", "MainPID", "--value", "twosides-lab"], text=True
+    ).strip()
+    need(pid.isdecimal() and pid != "0", "Lab is not running.")
+    environment = (Path("/proc") / pid / "environ").read_bytes().split(b"\0")
+    filename = ("dashboard.sqlite" if b"TWOSIDES_CHAIN_LEDGER=dashboard.sqlite" in environment
+                else "direct.sqlite")
+    db = HOME_DIR / ".local/state/twosides-lab" / filename
     conn = sqlite3.connect(db.as_uri()+"?mode=ro", uri=True)
     try:
         return {i: json.loads(key.decrypt(row)) for i,row in conn.execute("SELECT id,payload FROM phases")}
