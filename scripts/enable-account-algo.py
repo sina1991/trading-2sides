@@ -69,6 +69,21 @@ def assigned_terminal(login):
     return rows[0]
 
 
+def focus_terminal(x11, window):
+    """Wait for X focus on the verified window, then try direct focus."""
+    x11("windowraise", window)
+    for action in ("windowactivate", "windowfocus"):
+        x11(action, window)
+        for _ in range(10):
+            if x11("getwindowfocus").stdout.strip() == window:
+                return
+            time.sleep(0.1)
+    focused = x11("getwindowfocus").stdout.strip()
+    active = x11("getactivewindow").stdout.strip()
+    raise SystemExit(f"Could not focus the selected MT5 window {window}; "
+                     f"focused={focused or 'none'}, active={active or 'none'}; no key sent")
+
+
 def main():
     if os.geteuid() != 0 or len(sys.argv) != 2:
         raise SystemExit("Usage: run as root with the registered account number or --windows")
@@ -170,8 +185,9 @@ finally:
                 if manager.poll() is not None or time.monotonic() >= deadline:
                     raise SystemExit("Openbox did not start on the private X display")
                 time.sleep(0.15)
-        if x11("windowactivate", "--sync", window).returncode or x11("getactivewindow").stdout.strip() != window:
-            raise SystemExit("Could not activate the selected MT5 window; no key sent")
+        focus_terminal(x11, window)
+        if x11("getwindowfocus").stdout.strip() != window:
+            raise SystemExit("Keyboard focus changed before sending Ctrl+E; no key sent")
         if x11("key", "--clearmodifiers", "ctrl+e").returncode:
             raise SystemExit("Could not send Ctrl+E")
         time.sleep(1)
