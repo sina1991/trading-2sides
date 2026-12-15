@@ -4,81 +4,181 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Two Sides Trades · فاز ۱</title>
 <style>
-body{background:#111b26;color:#edf3fa;font:16px/1.7 Tahoma,sans-serif;margin:24px}
-main{max-width:48rem;margin:auto}a{color:#a7d6ff}fieldset,section{margin:1rem 0;padding:1rem;border:1px solid #66819c}
-label{display:block;margin:.5rem 0}input,select,button{font:inherit}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+:root {
+    color-scheme: dark;
+    --page: #0c1521;
+    --panel: #142233;
+    --field: #101b29;
+    --line: #304158;
+    --text: #edf3fa;
+    --muted: #afc0d3;
+    --accent: #76ddc4;
+    font: 15px/1.65 Tahoma, Arial, sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); }
+main { width: min(100% - 2rem, 66rem); margin: 2rem auto 3rem; }
+a { color: #a7d6ff; text-underline-offset: .25em; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(1.7rem, 4vw, 2.45rem); }
+h2 { font-size: 1.15rem; }
+.page-header, .section-heading, .session, .mode-action {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem;
+}
+.page-header { margin-bottom: 1rem; }
+.status, .market-state { white-space: nowrap; border-radius: .45rem; padding: .2rem .65rem; }
+.status { border: 1px solid var(--line); color: var(--muted); }
+.market-state { color: #ffd5ad; background: #422e23; }
+.market-state.open { color: #a4efd9; background: #193e37; }
+.session, .notice, .review-card {
+    border: 1px solid var(--line); background: var(--panel); border-radius: .9rem; padding: .8rem 1rem;
+}
+.session { justify-content: flex-start; margin-bottom: 1rem; }
+.session p { color: var(--muted); }
+.notice { margin-block: 1rem; }
+.error { border-color: #9f5755; color: #ffd6d2; background: #3a242b; }
+.settings { display: grid; gap: 1rem; }
+.section-heading p, .help { color: var(--muted); font-size: .9rem; }
+.cards, .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem; }
+fieldset {
+    min-inline-size: 0; margin: 0; padding: 1rem 1.1rem 1.1rem;
+    border: 1px solid var(--line); border-radius: .9rem; background: var(--panel);
+}
+legend { padding-inline: .5rem; color: var(--text); font-weight: bold; }
+.wide { grid-column: 1 / -1; }
+.field { display: grid; min-width: 0; gap: .35rem; align-content: start; font-size: .9rem; }
+input, select, button { font: inherit; }
+.field input, .field select {
+    min-width: 0; width: 100%; min-height: 2.8rem; padding: .45rem .65rem;
+    color: var(--text); background: var(--field); border: 1px solid #495d76; border-radius: .55rem;
+}
+input[type="number"] { direction: ltr; text-align: left; }
+input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 3px;
+}
+.preview { display: flex; justify-content: flex-start; }
+.consent {
+    display: flex; align-items: flex-start; gap: .7rem; padding: .85rem 1rem;
+    background: #182b36; border: 1px solid #375263; border-radius: .75rem;
+}
+.consent input { width: 1.05rem; height: 1.05rem; flex: none; margin: .25rem 0 0; accent-color: var(--accent); }
+.mode-body { display: grid; gap: .85rem; }
+.mode-action { margin-top: .15rem; }
+button {
+    border: 1px solid #4d647c; border-radius: .55rem; background: #1d3043; color: var(--text);
+    padding: .52rem .9rem; min-height: 2.75rem; cursor: pointer;
+}
+button:hover:enabled { border-color: var(--accent); }
+button.primary { border-color: #77dfc6; background: #77dfc6; color: #102924; font-weight: bold; }
+button:disabled { opacity: .48; cursor: not-allowed; }
+.review-card { margin-block: 1rem; }
+.review-card > * + * { margin-top: .6rem; }
+.report-data { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
+.review-actions { display: grid; justify-items: start; gap: .65rem; margin-block: 1rem; }
+summary { cursor: pointer; }
+@media (max-width: 46rem) {
+    main { margin-top: 1.25rem; }
+    .cards { grid-template-columns: 1fr; }
+}
+@media (max-width: 23rem) {
+    .fields { grid-template-columns: 1fr; }
+    fieldset { padding-inline: .75rem; }
+}
 </style>
+<body>
 <main>
-<a href="{{url_for('dashboard')}}">مدیریت حساب‌ها</a>
-<h1>فاز ۱</h1>
-<p>وضعیت <bdi>{{state.status}}</bdi>{% if state.reason %} · <bdi>{{state.reason}}</bdi>{% endif %}</p>
-{% if error %}<p role="alert">عملیات انجام نشد · <bdi>{{error}}</bdi></p>{% endif %}
-<p>روز معاملاتی <bdi>{{session.day}}</bdi> · ورود از <bdi>{{defaults.opens}}</bdi> لندن تا <bdi>{{defaults.closes}}</bdi> نیویورک · {% if session.active %}باز{% else %}بسته{% endif %}</p>
+<header class="page-header">
+    <div><a href="{{url_for('dashboard')}}">مدیریت حساب‌ها</a><h1>فاز ۱</h1></div>
+    {% set status_labels = {'setup': 'آماده‌سازی', 'armed': 'آمادهٔ ورود', 'prop_pending': 'در انتظار پراپ', 'personal_pending': 'در انتظار حساب شخصی', 'paired': 'جفت فعال', 'review': 'نیاز به بررسی', 'ended': 'پایان‌یافته', 'passed': 'هدف محقق شد', 'exhausted': 'پایان سرمایه', 'day_limit': 'سقف روزانه'} %}
+    <span class="status">{{status_labels.get(state.status, state.status)}}</span>
+</header>
+<div class="session">
+    <span class="market-state{% if session.active %} open{% endif %}">ورود {% if session.active %}باز{% else %}بسته{% endif %}</span>
+    <p><bdi>{{session.day}}</bdi> · <bdi>{{defaults.opens}}</bdi> لندن تا <bdi>{{defaults.closes}}</bdi> نیویورک</p>
+</div>
+{% if state.reason %}<p class="notice"><bdi>{{state.reason}}</bdi></p>{% endif %}
+{% if error %}<p class="notice error" role="alert">عملیات انجام نشد · <bdi>{{error}}</bdi></p>{% endif %}
 {% if state.status == "setup" %}
 {% if choices|length >= 2 %}
-<form method="post">
+<form method="post" class="settings">
 <input type="hidden" name="csrf" value="{{csrf}}">
-<p>پیش‌فرض فاز ۱ از سیاست مشترک پروژه می‌آید. حجم شخصی پیش‌فرض بر اساس نسبت {{defaults.personal_ratio}}٪ است. سقف ریسک اسمی معامله {{defaults.trade_risk}}٪ و روزانه {{defaults.daily_risk}}٪ است.</p>
+<div class="section-heading">
+    <h2 id="account-settings">حساب‌ها و تنظیمات</h2>
+    <p>نسبت پیش‌فرض حجم شخصی {{defaults.personal_ratio}}٪ · سقف ریسک معامله {{defaults.trade_risk}}٪ و روزانه {{defaults.daily_risk}}٪</p>
+</div>
+<div class="cards" role="group" aria-labelledby="account-settings">
 {% for role, name in [('prop', 'پراپ'), ('personal', 'شخصی')] %}
 {% set quote = quotes.get(role, {}) %}
 <fieldset>
-<legend>{{name}}</legend>
-<label>حساب <select name="{{role}}_account" required>
+<legend>حساب {{name}}</legend>
+<div class="fields">
+<label class="field wide">حساب <select name="{{role}}_account" required>
 <option value="">انتخاب حساب</option>
 {% for account in choices %}<option value="{{account.id}}" {% if values.get(role ~ '_account') == account.id|string %}selected{% endif %}>{{account.login}} · {{account.broker}}</option>{% endfor %}
 </select></label>
-<label>نماد طلای XAU/USD در بروکر <input name="{{role}}_symbol" dir="ltr" maxlength="48" list="{{role}}-symbols" value="{{values.get(role ~ '_symbol', defaults.settings[role].symbol)}}" required></label>
+<label class="field wide">نماد XAU/USD بروکر <input name="{{role}}_symbol" dir="ltr" maxlength="48" list="{{role}}-symbols" value="{{values.get(role ~ '_symbol', defaults.settings[role].symbol)}}" required></label>
 <datalist id="{{role}}-symbols">
 {% for symbol in quote.get('symbols', [defaults.settings[role].symbol]) %}<option value="{{symbol}}">{% endfor %}
 </datalist>
-<label>حجم به لات <input name="{{role}}_volume" type="number" step="any"
+<label class="field">حجم (لات) <input name="{{role}}_volume" type="number" step="any"
     {% if quote.minimum is defined %}min="{{quote.minimum}}" max="{{quote.maximum}}"{% else %}min="0.000001"{% endif %}
     value="{{values.get(role ~ '_volume', defaults.settings[role].volume)}}" required></label>
-{% if quote.step is defined %}<p>حداقل {{quote.minimum}}، حداکثر {{quote.maximum}}، گام حجم {{quote.step}} لات</p>{% endif %}
-<label>انحراف مجاز به پوینت <input name="{{role}}_deviation" type="number" min="0" value="{{values.get(role ~ '_deviation', defaults.settings[role].deviation)}}" required></label>
+<label class="field">انحراف مجاز (پوینت) <input name="{{role}}_deviation" type="number" min="0" value="{{values.get(role ~ '_deviation', defaults.settings[role].deviation)}}" required></label>
+{% if quote.step is defined %}<p class="help wide">حداقل {{quote.minimum}}، حداکثر {{quote.maximum}}، گام حجم {{quote.step}} لات</p>{% endif %}
 {% if role == "prop" %}
-<label>فاصلهٔ حد ضرر در قیمت طلا <input name="stop_distance" type="number" min="0.01" step="any" value="{{values.get('stop_distance', defaults.stop_distance)}}" required></label>
-<label>هدف سود پراپ (%) <input name="target_percent" type="number" min="0.01" step="any" value="{{values.get('target_percent', defaults.target)}}" required></label>
-{% if quote.stop_cash is defined %}<p>زیان اسمی برآوردی در پیش‌نمایش <bdi>{{'%.2f'|format(quote.stop_cash)}} {{quote.currency}}</bdi></p>{% endif %}
+<label class="field">فاصلهٔ حد ضرر <input name="stop_distance" type="number" min="0.01" step="any" value="{{values.get('stop_distance', defaults.stop_distance)}}" required></label>
+<label class="field">هدف سود پراپ (%) <input name="target_percent" type="number" min="0.01" step="any" value="{{values.get('target_percent', defaults.target)}}" required></label>
+{% if quote.stop_cash is defined %}<p class="help wide">زیان اسمی برآوردی در پیش‌نمایش <bdi>{{'%.2f'|format(quote.stop_cash)}} {{quote.currency}}</bdi></p>{% endif %}
 {% endif %}
+</div>
 </fieldset>
 {% endfor %}
-<button name="action" value="preview">پیش‌نمایش نمادها و شرایط بروکر</button>
-<label><input name="confirm" type="checkbox" value="yes"> ارسال خودکار سفارش به هر دو حساب انتخاب‌شده را برای یک جفت معامله تأیید می‌کنم.</label>
+</div>
+<div class="preview"><button name="action" value="preview">پیش‌نمایش نمادها و شرایط بروکر</button></div>
+<h2 id="execution-method">روش شروع</h2>
+<label class="consent"><input name="confirm" type="checkbox" value="yes"> ارسال خودکار سفارش به هر دو حساب انتخاب‌شده را برای یک جفت معامله تأیید می‌کنم.</label>
+<div class="cards" role="group" aria-labelledby="execution-method">
 <fieldset>
 <legend>اجرای خودکار</legend>
-<p>ورود پس از سیگنال استراتژی فاز.</p>
-<button name="action" value="start" {% if not session.active %}disabled{% endif %}>شروع خودکار</button>
+<div class="mode-body">
+<p class="help">ورود پس از سیگنال استراتژی فاز</p>
+<div class="mode-action"><button class="primary" name="action" value="start" {% if not session.active %}disabled{% endif %}>شروع خودکار</button></div>
+</div>
 </fieldset>
 <fieldset>
 <legend>ورود مستقیم</legend>
-<label>جهت پراپ <select name="direct_side">
+<div class="mode-body">
+<div class="fields">
+<label class="field wide">جهت پراپ <select name="direct_side">
 <option value="">انتخاب جهت</option>
 <option value="BUY" {% if values.get('direct_side') == 'BUY' %}selected{% endif %}>BUY</option>
 <option value="SELL" {% if values.get('direct_side') == 'SELL' %}selected{% endif %}>SELL</option>
 </select></label>
-<label>قیمت TP پراپ <input name="direct_tp" type="number" step="any" min="0.000001" value="{{values.get('direct_tp', '')}}"></label>
-<label>قیمت SL پراپ <input name="direct_sl" type="number" step="any" min="0.000001" value="{{values.get('direct_sl', '')}}"></label>
-<p>طرف شخصی طبق زنجیره، پس از تأیید پراپ در جهت مخالف وارد می‌شود.</p>
-<button name="action" value="direct" {% if not session.active %}disabled{% endif %}>شروع ورود مستقیم</button>
+<label class="field">قیمت TP پراپ <input name="direct_tp" type="number" step="any" min="0.000001" value="{{values.get('direct_tp', '')}}"></label>
+<label class="field">قیمت SL پراپ <input name="direct_sl" type="number" step="any" min="0.000001" value="{{values.get('direct_sl', '')}}"></label>
+</div>
+<p class="help">حساب شخصی پس از تأیید پراپ در جهت مخالف وارد می‌شود.</p>
+<div class="mode-action"><button name="action" value="direct" {% if not session.active %}disabled{% endif %}>شروع ورود مستقیم</button></div>
+</div>
 </fieldset>
+</div>
 </form>
 {% else %}
-<p>برای شروع، دو حساب دارای اتصال و ترمینال اختصاصی لازم است.</p>
+<p class="notice">برای شروع، دو حساب دارای اتصال و ترمینال اختصاصی لازم است.</p>
 {% endif %}
 {% else %}
-<section>
+<section class="review-card">
 <p>روش شروع {% if state.manual_entry %}ورود مستقیم{% else %}خودکار{% endif %}</p>
 <p>تا بایگانی این اجرا، شروع دستی و خودکار اجرای دیگر در دسترس نیست.</p>
 <p>پراپ <bdi>{{state.accounts.prop.number}}</bdi> · شخصی <bdi>{{state.accounts.personal.number}}</bdi></p>
 <p>هدف پراپ <bdi>{{state.target}}</bdi> · جفت‌های شروع‌شده <bdi>{{state.count}}</bdi></p>
 {% if state.stage %}<p>آخرین عملیات <bdi>{{state.stage}}</bdi></p>{% endif %}
 {% for title, record in [('جفت جاری', state.pair), ('جفت‌های بسته', state.closed), ('بررسی پس از توقف', state.recovery)] %}
-{% if record %}<details><summary>{{title}}</summary><pre dir="ltr">{{record|tojson(indent=2)}}</pre></details>{% endif %}
+{% if record %}<details><summary>{{title}}</summary><pre class="report-data" dir="ltr">{{record|tojson(indent=2)}}</pre></details>{% endif %}
 {% endfor %}
 </section>
 {% if state.status in ('armed', 'prop_pending', 'personal_pending', 'paired', 'review') %}
-<form method="post">
+<form method="post" class="review-actions">
 <input type="hidden" name="csrf" value="{{csrf}}">
 {% if state.status == 'review' %}
 <button name="action" value="inspect">بررسی وضعیت سفارش‌ها و پوزیشن‌ها</button>
@@ -90,16 +190,17 @@ label{display:block;margin:.5rem 0}input,select,button{font:inherit}pre{white-sp
 {% endif %}
 {% endif %}
 {% if state.status in ('review', 'ended', 'passed', 'exhausted', 'day_limit') %}
-<form method="post">
+<form method="post" class="review-actions">
 <input type="hidden" name="csrf" value="{{csrf}}">
-<label><input name="acknowledge" type="checkbox" value="yes" required> گزارش اجرای فعلی را بررسی کرده‌ام و می‌خواهم انتخاب حساب برای اجرای بعدی آزاد شود.</label>
+<label class="consent"><input name="acknowledge" type="checkbox" value="yes" required> گزارش اجرای فعلی را بررسی کرده‌ام و می‌خواهم انتخاب حساب برای اجرای بعدی آزاد شود.</label>
 <button name="action" value="archive">بایگانی اجرا و آزاد کردن حساب‌ها</button>
 </form>
 {% endif %}
 {% if reports %}
-<section><h2>گزارش اجراهای بایگانی‌شده</h2>
+<section class="review-card"><h2>گزارش اجراهای بایگانی‌شده</h2>
 <ul>{% for id, status in reports %}<li><a href="{{url_for('phase_report', run_id=id)}}">گزارش اجرا {{id}} · {{status}}</a></li>{% endfor %}</ul>
 </section>
 {% endif %}
 </main>
+</body>
 </html>
