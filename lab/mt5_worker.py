@@ -121,6 +121,19 @@ def bracket_values(mt, p, entry, kind, meta):
     return -loss, profit
 
 
+def resolve_bracket(mt, p, entry, kind, meta):
+    bracket = p["bracket"]
+    if bracket.get("unit") == "cash":
+        sign = 1 if kind == mt.ORDER_TYPE_BUY else -1
+        stop = price_for_cash(mt, kind, p, entry, -bracket["stop"], -sign, meta)
+        take = price_for_cash(mt, kind, p, entry, bracket["take"], sign, meta)
+        p = dict(p, bracket=dict(bracket, stop=stop, take=take))
+    else:
+        stop, take = bracket["stop"], bracket["take"]
+    loss, profit = bracket_values(mt, p, entry, kind, meta)
+    return stop, take, loss, profit
+
+
 def prepare(mt, p, closing=None, *, report=None, demo=False):
     if report is None:
         report = {}
@@ -170,9 +183,9 @@ def prepare(mt, p, closing=None, *, report=None, demo=False):
             sign = 1 if buy else -1
             report["stage"] = "SL_CALC"
             if "bracket" in p:
-                loss, _ = bracket_values(mt, p, entry, kind, meta)
-                check(loss <= p["sl"] + 1e-6)
-                req["sl"], req["tp"] = p["bracket"]["stop"], p["bracket"]["take"]
+                stop, take, loss, _ = resolve_bracket(mt, p, entry, kind, meta)
+                validate(loss <= p["sl"] + 1e-6, "BRACKET_RISK_LIMIT")
+                req["sl"], req["tp"] = stop, take
             elif "stop_distance" in p:
                 desired = (entry - sign * p["stop_distance"]) / meta.trade_tick_size
                 ticks = math.ceil(desired - 1e-8) if buy else math.floor(desired + 1e-8)
@@ -458,8 +471,9 @@ def configuration(mt, a, p, *, require_trade=False):
         buy = p["bracket"]["side"] == "BUY"
         kind = mt.ORDER_TYPE_BUY if buy else mt.ORDER_TYPE_SELL
         try:
-            result["stop_cash"], result["take_cash"] = bracket_values(
+            stop, take, loss, profit = resolve_bracket(
                 mt, dict(p, volume=volume), tick.ask if buy else tick.bid, kind, meta)
+            result.update(stop_price=stop, take_price=take, stop_cash=loss, take_cash=profit)
         except ValidationError as exc:
             if require_trade:
                 raise

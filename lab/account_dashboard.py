@@ -363,7 +363,9 @@ def create(accounts, token, origin, phase=None):
                         if not all(request.form.get(key) for key in ("direct_side", "direct_tp", "direct_sl")):
                             raise ValueError("جهت، TP و SL ورود مستقیم را وارد کنید")
                         manual = dict(side=request.form["direct_side"], stop=float(request.form["direct_sl"]),
-                                      take=float(request.form["direct_tp"]))
+                                      take=float(request.form["direct_tp"]), unit=request.form.get("direct_unit", "price"))
+                    if manual is not None and manual["unit"] not in ("cash", "price"):
+                        abort(400)
                     if action == "preview":
                         return page(quotes=phase.preview(ids, settings, request.form["stop_distance"], manual))
                     phase.start_selected(ids, settings, request.form["stop_distance"], request.form["target_percent"],

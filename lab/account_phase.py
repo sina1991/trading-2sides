@@ -45,8 +45,9 @@ class AccountPhase(Direct):
             distance = float(distance)
             require(math.isfinite(distance) and distance > 0)
         else:
-            manual = dict(side=manual["side"], stop=float(manual["stop"]), take=float(manual["take"]))
-            require(manual["side"] in ("BUY", "SELL")
+            manual = dict(side=manual["side"], stop=float(manual["stop"]), take=float(manual["take"]),
+                          unit=manual.get("unit", "price"))
+            require(manual["side"] in ("BUY", "SELL") and manual["unit"] in ("price", "cash")
                     and all(math.isfinite(value) and value > 0 for value in (manual["stop"], manual["take"])))
         settings = {role: dict(settings[role]) for role in ROLES}
         with self.lock[PHASE]:
@@ -75,7 +76,10 @@ class AccountPhase(Direct):
                             for report in reports.values()))
             quote = state["quotes"]["prop"]
             budget = phase_policy.TRADE_RISK_PERCENT / 100 * min(quote["balance"], quote["equity"])
-            nominal = float(Decimal(str(prop["stop_cash"])).quantize(Decimal("0.01"), rounding=ROUND_CEILING))
+            estimate = prop["stop_cash"]
+            if manual is not None and manual["unit"] == "cash":
+                estimate = max(estimate, manual["stop"])
+            nominal = float(Decimal(str(estimate)).quantize(Decimal("0.01"), rounding=ROUND_CEILING))
             if not 0 < nominal <= budget:
                 raise ValueError("حد ضرر برآوردی از سقف ریسک معامله بیشتر است")
             confirmed_target = round(quote["balance"] * (1 + target / 100), 2)

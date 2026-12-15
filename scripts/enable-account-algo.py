@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -147,14 +148,43 @@ finally:
     if len(matches) != 1:
         raise SystemExit("No unique visible MT5 window matched the account number and server; no key sent")
     window = matches[0]
-    if x11("windowfocus", "--sync", window).returncode or x11("getwindowfocus").stdout.strip() != window:
-        raise SystemExit("Could not verify keyboard focus; no key sent")
-    if x11("key", "--clearmodifiers", "ctrl+e").returncode:
-        raise SystemExit("Could not send Ctrl+E")
-    time.sleep(0.5)
-    if not permissions():
-        raise SystemExit("Algo Trading remains disabled; the key will not be sent a second time")
-    print(f"{login}: Algo Trading enabled, verified from MT5")
+
+    def window_manager_ready():
+        root_info = subprocess.run(user_command + ["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"],
+                                   env=inherited, capture_output=True, text=True, timeout=5)
+        return bool(re.search(r"window id # (?!0x0(?:\s|$))0x[0-9a-f]+", root_info.stdout))
+
+    if shutil.which("xprop") is None:
+        raise SystemExit("Install x11-utils on the VPS first")
+
+    manager = None
+    try:
+        if not window_manager_ready():
+            if shutil.which("openbox") is None:
+                raise SystemExit("Install openbox on the VPS first")
+            manager = subprocess.Popen(user_command + ["openbox", "--sm-disable"], env=inherited,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, start_new_session=True)
+            deadline = time.monotonic() + 4
+            while not window_manager_ready():
+                if manager.poll() is not None or time.monotonic() >= deadline:
+                    raise SystemExit("Openbox did not start on the private X display")
+                time.sleep(0.15)
+        if x11("windowactivate", "--sync", window).returncode or x11("getactivewindow").stdout.strip() != window:
+            raise SystemExit("Could not activate the selected MT5 window; no key sent")
+        if x11("key", "--clearmodifiers", "ctrl+e").returncode:
+            raise SystemExit("Could not send Ctrl+E")
+        time.sleep(1)
+        if not permissions():
+            raise SystemExit("Algo Trading remains disabled; the key will not be sent a second time")
+        print(f"{login}: Algo Trading enabled, verified from MT5")
+    finally:
+        if manager is not None and manager.poll() is None:
+            try:
+                os.killpg(manager.pid, signal.SIGTERM)
+                manager.wait(timeout=5)
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                pass
 
 
 if __name__ == "__main__":

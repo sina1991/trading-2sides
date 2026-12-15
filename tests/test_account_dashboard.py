@@ -380,3 +380,17 @@ class WorkerDiagnosticTests(unittest.TestCase):
             with self.assertRaisesRegex(ValidationError, expected):
                 bracket_values(mt, dict(bracket=bracket), 3000, kind, meta)
         mt.order_calc_profit.assert_not_called()
+
+    def test_direct_cash_bracket_converts_both_amounts_at_entry_price(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from lab.mt5_worker import resolve_bracket
+
+        mt = Mock(ORDER_TYPE_BUY=0)
+        mt.order_calc_profit.side_effect = lambda kind, symbol, size, entry, exit: (exit - entry) * 80
+        meta = SimpleNamespace(trade_tick_size=0.01, digits=2)
+        bracket = dict(unit="cash", side="BUY", stop=120, take=480)
+        prices = resolve_bracket(mt, dict(bracket=bracket, symbol="XAUUSD", volume=0.8), 3681.68, 0, meta)
+        self.assertEqual(prices[:2], (3680.18, 3687.68))
+        self.assertAlmostEqual(prices[2], 120)
+        self.assertAlmostEqual(prices[3], 480)
