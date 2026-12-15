@@ -16,6 +16,7 @@ from cryptography.fernet import Fernet
 HOME = Path("/var/lib/twosides-next")
 STATE = HOME / ".local/state/twosides-next"
 USER = "twosides-next"
+PROC = Path("/proc")
 
 
 def dashboard_environment():
@@ -27,11 +28,16 @@ def dashboard_environment():
     pending = [pid]
     while pending:
         pid = pending.pop()
-        root = Path("/proc") / str(pid)
+        root = PROC / str(pid)
         try:
             pending.extend(map(int, (root / "task" / str(pid) / "children").read_text().split()))
             args = (root / "cmdline").read_bytes().split(b"\0")
-            if b"lab.account_dashboard" in args:
+            executable = Path(os.fsdecode(args[0])).name
+            if re.fullmatch(r"python(?:3(?:\.\d+)?)?", executable) and b"-m" in args:
+                module = args[args.index(b"-m") + 1]
+            else:
+                module = b""
+            if module == b"lab.account_dashboard":
                 return dict(os.fsdecode(value).split("=", 1) for value in
                             (root / "environ").read_bytes().split(b"\0") if b"=" in value)
         except (FileNotFoundError, ProcessLookupError):
