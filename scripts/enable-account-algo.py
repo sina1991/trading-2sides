@@ -69,24 +69,40 @@ def assigned_terminal(login):
 
 
 def main():
-    if os.geteuid() != 0 or len(sys.argv) != 2 or not re.fullmatch(r"[1-9][0-9]{0,18}", sys.argv[1]):
-        raise SystemExit("Usage: run as root with the registered account number")
+    if os.geteuid() != 0 or len(sys.argv) != 2:
+        raise SystemExit("Usage: run as root with the registered account number or --windows")
     login = sys.argv[1]
+    show_windows = login == "--windows"
+    if not show_windows and not re.fullmatch(r"[1-9][0-9]{0,18}", login):
+        raise SystemExit("Expected a registered account number or --windows")
     if shutil.which("xdotool") is None:
         raise SystemExit("Install xdotool on the VPS first")
     environment = dashboard_environment()
     for name in ("DISPLAY", "XAUTHORITY", "WINEPREFIX"):
         if not environment.get(name):
             raise SystemExit(f"Dashboard environment has no {name}")
-    check_phase(Path(environment["ACCOUNT_DASHBOARD_VAULT"]).read_bytes().strip())
-    server, terminal = assigned_terminal(login)
-    command = json.loads(environment["ACCOUNT_DASHBOARD_MT5_COMMAND"])
+    if not show_windows:
+        check_phase(Path(environment["ACCOUNT_DASHBOARD_VAULT"]).read_bytes().strip())
+        server, terminal = assigned_terminal(login)
+        command = json.loads(environment["ACCOUNT_DASHBOARD_MT5_COMMAND"])
     inherited = {"HOME": str(HOME), "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
     for name in ("DISPLAY", "XAUTHORITY", "WINEPREFIX", "WINEDEBUG", "WINEDLLOVERRIDES", "XDG_RUNTIME_DIR"):
         if name in environment:
             inherited[name] = environment[name]
     del environment
     user_command = ["runuser", "--preserve-environment", "-u", USER, "--"]
+
+    def x11(*args):
+        return subprocess.run(user_command + ["xdotool", *args], env=inherited,
+                              capture_output=True, text=True, timeout=6)
+
+    if show_windows:
+        focused = x11("getwindowfocus").stdout.strip()
+        print("Focused window:", x11("getwindowname", focused).stdout.strip() if focused else "(none)")
+        print("Visible windows:")
+        for window in x11("search", "--onlyvisible", "--name", ".").stdout.split():
+            print(window, x11("getwindowname", window).stdout.strip())
+        return
 
     # Reuse the dashboard's bounded Windows Python subprocess handling.
     sys.path.insert(0, "/opt/twosides-next")
@@ -119,10 +135,6 @@ finally:
         if result.get("python_disabled"):
             raise SystemExit("EXTERNAL_PYTHON_API_DISABLED")
         return result["allowed"]
-
-    def x11(*args):
-        return subprocess.run(user_command + ["xdotool", *args], env=inherited,
-                              capture_output=True, text=True, timeout=6)
 
     if permissions():
         print(f"{login}: Algo Trading already enabled")

@@ -445,6 +445,7 @@ def configuration(mt, a, p, *, require_trade=False):
     volume = float(p["volume"])
     valid_volume = (math.isfinite(volume) and meta.volume_min <= volume <= meta.volume_max
                     and abs(volume / meta.volume_step - round(volume / meta.volume_step)) < 1e-7)
+    result["volume_valid"] = valid_volume
     if require_trade:
         validate(valid_volume, "VOLUME_OUTSIDE_BROKER_GRID")
     if valid_volume and p.get("bracket") is not None:
@@ -507,7 +508,12 @@ def execute(mt, c, op, p):
                     loss=max(losses), tick_size=meta.trade_tick_size,
                     volume_min=meta.volume_min, volume_step=meta.volume_step, volume_max=meta.volume_max)
     if op == "configuration":
-        return configuration(mt, a, p)
+        report = configuration(mt, a, p)
+        info = mt.terminal_info()
+        report.update(terminal_trading=bool(info and info.trade_allowed),
+                      python_api=bool(info and not info.tradeapi_disabled),
+                      account_trading=bool(a.trade_allowed and a.trade_expert))
+        return report
     if op == "exposure":
         positions, orders = mt.positions_get(), mt.orders_get()
         check(positions is not None and orders is not None)

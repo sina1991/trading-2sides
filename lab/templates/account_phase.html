@@ -57,6 +57,9 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
     outline: 2px solid var(--accent); outline-offset: 3px;
 }
 .preview { display: flex; justify-content: flex-start; }
+.preview-result { padding: .8rem; border: 1px solid #375263; border-radius: .65rem; background: #10232d; }
+.preview-result > * + * { margin-top: .35rem; }
+.preview-result .problem { color: #ffd5ad; }
 .consent {
     display: flex; align-items: flex-start; gap: .7rem; padding: .85rem 1rem;
     background: #182b36; border: 1px solid #375263; border-radius: .75rem;
@@ -116,10 +119,19 @@ summary { cursor: pointer; }
 <option value="">انتخاب حساب</option>
 {% for account in choices %}<option value="{{account.id}}" {% if values.get(role ~ '_account') == account.id|string %}selected{% endif %}>{{account.login}} · {{account.broker}}</option>{% endfor %}
 </select></label>
-<label class="field wide">نماد XAU/USD بروکر <input name="{{role}}_symbol" dir="ltr" maxlength="48" list="{{role}}-symbols" value="{{values.get(role ~ '_symbol', defaults.settings[role].symbol)}}" required></label>
-<datalist id="{{role}}-symbols">
-{% for symbol in quote.get('symbols', [defaults.settings[role].symbol]) %}<option value="{{symbol}}">{% endfor %}
-</datalist>
+{% set selected_symbol = values.get(role ~ '_symbol', defaults.settings[role].symbol) %}
+<label class="field wide">نماد XAU/USD بروکر
+{% if quote %}
+<select name="{{role}}_symbol" dir="ltr" required>
+{% if selected_symbol not in quote.symbols %}
+<option value="{{selected_symbol}}" selected>{{selected_symbol}} · در فهرست بروکر پیدا نشد</option>
+{% endif %}
+{% for symbol in quote.symbols %}<option value="{{symbol}}" {% if symbol == selected_symbol %}selected{% endif %}>{{symbol}}</option>{% endfor %}
+</select>
+{% else %}
+<input name="{{role}}_symbol" dir="ltr" maxlength="48" value="{{selected_symbol}}" required>
+{% endif %}
+</label>
 <label class="field">حجم (لات) <input name="{{role}}_volume" type="number" step="any"
     {% if quote.minimum is defined %}min="{{quote.minimum}}" max="{{quote.maximum}}"{% else %}min="0.000001"{% endif %}
     value="{{values.get(role ~ '_volume', defaults.settings[role].volume)}}" required></label>
@@ -128,7 +140,28 @@ summary { cursor: pointer; }
 {% if role == "prop" %}
 <label class="field">فاصلهٔ حد ضرر <input name="stop_distance" type="number" min="0.01" step="any" value="{{values.get('stop_distance', defaults.stop_distance)}}" required></label>
 <label class="field">هدف سود پراپ (%) <input name="target_percent" type="number" min="0.01" step="any" value="{{values.get('target_percent', defaults.target)}}" required></label>
-{% if quote.stop_cash is defined %}<p class="help wide">زیان اسمی برآوردی در پیش‌نمایش <bdi>{{'%.2f'|format(quote.stop_cash)}} {{quote.currency}}</bdi></p>{% endif %}
+{% endif %}
+{% if quote %}
+<div class="preview-result wide" role="status">
+    <strong>نتیجهٔ پیش‌نمایش حساب {{name}}</strong>
+    {% if not quote.symbols %}
+    <p class="problem">بروکر هیچ نماد XAU/USD قابل انتخاب گزارش نکرد.</p>
+    {% elif selected_symbol not in quote.symbols %}
+    <p class="problem">نماد فعلی در فهرست بروکر نیست. یک نماد از فهرست انتخاب کن و دوباره پیش‌نمایش بزن.</p>
+    {% elif quote.volume_valid is defined and not quote.volume_valid %}
+    <p class="problem">حجم واردشده با بازه یا گام حجم بروکر سازگار نیست.</p>
+    {% else %}
+    <p>نماد <bdi>{{selected_symbol}}</bdi> · ارز حساب <bdi>{{quote.currency}}</bdi></p>
+    {% if quote.stop_cash is defined %}
+    <p>زیان اسمی برآوردی <bdi>{{'%.2f'|format(quote.stop_cash)}} {{quote.currency}}</bdi></p>
+    {% endif %}
+    {% endif %}
+    {% if quote.terminal_trading is defined %}
+    <p{% if not quote.terminal_trading %} class="problem"{% endif %}>Algo Trading ترمینال {% if quote.terminal_trading %}فعال است{% else %}غیرفعال است{% endif %}.</p>
+    {% if not quote.python_api %}<p class="problem">API خارجی Python غیرفعال است.</p>{% endif %}
+    {% if not quote.account_trading %}<p class="problem">حساب اجازهٔ معاملهٔ خودکار ندارد.</p>{% endif %}
+    {% endif %}
+</div>
 {% endif %}
 </div>
 </fieldset>

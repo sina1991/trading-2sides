@@ -162,7 +162,8 @@ class AccountPhaseTests(unittest.TestCase):
             return dict(state=op, currency="USD", contract_size=100, base_asset="XAU", quote_asset="USD",
                         stop_cash=float(payload.get("stop_distance") or (10 if payload.get("bracket") else 0)),
                         take_cash=25, symbols=["XAUUSD.a", "XAUUSD.b"],
-                        minimum=0.01, maximum=100, step=0.01)
+                        minimum=0.01, maximum=100, step=0.01,
+                        terminal_trading=role == "prop", python_api=True, account_trading=True)
         if op == "check":
             return dict(state="ready")
         if op == "open":
@@ -256,7 +257,9 @@ class AccountPhaseTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('value="0.70"', response.text)
         self.assertIn('value="1" selected', response.text)
-        self.assertIn('<option value="XAUUSD.b">', response.text)
+        self.assertRegex(response.text, r'<option value="XAUUSD.b"\s*>')
+        self.assertIn('نتیجهٔ پیش‌نمایش حساب پراپ', response.text)
+        self.assertIn('Algo Trading ترمینال غیرفعال است.', response.text)
         self.assertEqual(self.engine.public(1)["status"], "setup")
         self.assertEqual([op for _, op, _ in self.transport_log], ["configuration", "configuration"])
 
