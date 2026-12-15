@@ -183,6 +183,32 @@ class AccountPhaseTests(unittest.TestCase):
         return dict(prop=dict(symbol="XAUUSD.a", volume=0.1, deviation=10, sl=sl),
                     personal=dict(symbol="XAUUSD.b", volume=0.1, deviation=10))
 
+    def test_automatic_entry_retries_temporary_feed_failure(self):
+        from lab.immediate import FeedPending
+
+        self.engine.start_selected((1, 2), self.settings(120), 120, 8)
+        attempts = []
+
+        def source():
+            attempts.append(self.now)
+            if len(attempts) == 1:
+                raise FeedPending("M1_PENDING")
+            return self.chart()
+
+        self.engine.step(source=source)
+        state = self.engine.load(1)
+        self.assertEqual(state["status"], "armed")
+        self.assertEqual(state["feed_wait"]["code"], "M1_PENDING")
+        self.engine.step(source=source)
+        self.assertEqual(len(attempts), 1)
+        self.now += 60
+        self.engine.step(source=source)
+        state = self.engine.load(1)
+        self.assertEqual(state["status"], "armed")
+        self.assertNotIn("feed_wait", state)
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(self.open_payloads, [])
+
     def test_select_accounts_block_excess_risk_and_reserve(self):
         with self.assertRaises(ValueError):
             self.engine.start_selected((1, 2), self.settings(121), 121, 8)
