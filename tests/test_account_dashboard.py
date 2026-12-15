@@ -497,3 +497,36 @@ class WorkerDiagnosticTests(unittest.TestCase):
         self.assertEqual((result["state"], result["reason"], result["net"]), ("closed", "sl", -126))
         mt.history_orders_get.assert_called_once_with(ticket=order_id)
         mt.order_send.assert_not_called()
+
+    def test_fill_confirmation_can_use_exact_live_position_without_history(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from lab.mt5_worker import confirm_execution, MAGIC
+
+        order_id, deal_id = 59831205849, 59413383935
+        intent = dict(id="1:1797343966:prop", symbol="XAUUSD", role="prop", side="BUY", volume=0.8)
+        request = dict(type=0, sl=3681.81, tp=3689.31)
+        record = dict(order_id=order_id, deal=deal_id, price=3682.94)
+        position = SimpleNamespace(identifier=order_id, ticket=order_id, magic=MAGIC,
+                                   comment=intent["id"], symbol="XAUUSD", type=0, volume=0.8,
+                                   price_open=3682.94, sl=3681.81, tp=3689.31)
+        mt = Mock(POSITION_TYPE_BUY=0)
+        mt.positions_get.return_value = (position,)
+        mt.orders_get.return_value = ()
+        mt.history_deals_get.return_value = None
+        mt.history_orders_get.return_value = None
+
+        def confirm():
+            with patch("lab.mt5_worker.account"), patch("lab.mt5_worker.time.sleep"):
+                return confirm_execution(mt, {"diagnostics": True}, intent, request, dict(record), False)
+
+        result = confirm()
+        self.assertEqual((result["state"], result["evidence"], result["position"]),
+                         ("filled", "exact_position", order_id))
+
+        position.ticket = order_id + 1
+        self.assertEqual(confirm()["state"], "unconfirmed")
+        position.ticket = order_id
+        position.sl = 0
+        self.assertEqual(confirm()["state"], "unconfirmed")
+        mt.order_send.assert_not_called()

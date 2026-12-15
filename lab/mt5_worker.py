@@ -468,9 +468,11 @@ def confirm_execution(mt, c, p, req, record, closing):
                           and o.magic == MAGIC and o.symbol == x.symbol and o.type == x.type
                           and o.state == mt.ORDER_STATE_FILLED and o.volume_initial == x.volume)
                 reason = "history_delayed"
-                if attempt < 5 or c.get("diagnostics"):
+                if attempt < 5:
                     continue
                 reason = "position_order_mismatch"
+                # The synchronous filled acknowledgment and the live position
+                # must identify the same order if history is unavailable.
                 check(x.identifier == x.ticket == order)
                 evidence = "order_position" if orders else "exact_position"
             reason = "position_changed"
