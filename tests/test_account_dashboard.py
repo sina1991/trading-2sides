@@ -113,3 +113,119 @@ class AccountDashboardTests(unittest.TestCase):
         accounts.register("1234", "fixture-secret", "MetaQuotes-Demo")
         accounts.poll()
         self.assertEqual(accounts.public()[0]["diagnostic"], "INIT (-10003)")
+
+
+class AccountPhaseTests(unittest.TestCase):
+    def setUp(self):
+        from lab.account_phase import AccountPhase
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        home = Path(directory.name)
+        key = Fernet.generate_key()
+        self.transport_log = []
+        self.fail_personal = False
+
+        def snapshot(credential):
+            return dict(connected=True, login=credential["login"], server=credential["server"],
+                        balance=6000, equity=6000, currency="USD")
+
+        reader = SnapshotReader([
+            {"terminal": r"C:\Accounts\A\terminal64.exe"},
+            {"terminal": r"C:\Accounts\B\terminal64.exe"},
+        ], [])
+        self.snapshot = snapshot
+        reader.trade = self.trade
+        self.accounts = Accounts(home / "accounts.sqlite", key, snapshot, lambda: 1000, terminals=reader)
+        for i, broker in enumerate(("Broker-A", "Broker-B"), start=1):
+            self.accounts.register(str(i), "fixture-secret", broker)
+            path = list(reader.paths.values())[i-1]
+            self.accounts.set_terminal(i, str(i), broker, path)
+        self.accounts.poll()
+        self.db = home / "phase.sqlite"
+        self.key = key
+        self.engine = AccountPhase(self.db, key, self.accounts, source=self.chart, clock=lambda: 1000)
+        self.addCleanup(self.engine.db.close)
+
+    def chart(self):
+        return dict(strategy="immediate", candles=[dict(time=t, is_open=False) for t in (840, 900, 960)],
+                    events=[])
+
+    def trade(self, phase, role, credentials, op, payload):
+        self.transport_log.append((role, op, credentials["server"]))
+        if op == "snapshot":
+            return self.snapshot(credentials)
+        if op == "ready":
+            return dict(state="ready", currency="USD", contract_size=100, base_asset="XAU", quote_asset="USD")
+        if op == "check":
+            return dict(state="ready")
+        if op == "open":
+            if role == "personal" and self.fail_personal:
+                raise TimeoutError("response lost")
+            return dict(state="filled", position=10, order_id=11, deal=12,
+                        stop_price=100, target_price=110,
+                        **{key: payload[key] for key in ("id", "side", "volume")})
+        if op == "exposure":
+            return dict(state="exposure", orders=0, positions=0)
+        if op == "status":
+            return dict(state="open")
+        raise AssertionError(op)
+
+    def settings(self, sl):
+        return dict(prop=dict(symbol="XAUUSD.a", volume=0.1, deviation=10, sl=sl),
+                    personal=dict(symbol="XAUUSD.b", volume=0.1, deviation=10))
+
+    def test_select_accounts_block_excess_risk_and_reserve(self):
+        with self.assertRaises(ValueError):
+            self.engine.start_selected((1, 2), self.settings(121), "2026-12-15")
+        self.engine.start_selected((1, 2), self.settings(120), "2026-12-15")
+        self.assertEqual(self.engine.reserved(), {1, 2})
+        self.assertEqual(self.engine.public(1)["target"], 6480)
+        self.assertNotIn("fixture-secret", repr(self.engine.public(1)))
+        self.assertFalse(any(op == "open" for _, op, _ in self.transport_log))
+
+    def test_unknown_second_side_is_never_replayed_after_restart(self):
+        from lab.account_phase import AccountPhase
+        from unittest.mock import patch
+
+        self.engine.start_selected((1, 2), self.settings(120), "2026-12-15")
+        state = self.engine.load(1)
+        state["armed_at"] = 900
+        self.engine.save(1, state)
+        self.fail_personal = True
+        with patch("lab.feeds.signal", return_value=(960, "BUY")):
+            self.engine.step()
+        self.assertEqual(self.engine.public(1)["status"], "review")
+        self.assertEqual([role for role, op, _ in self.transport_log if op == "open"], ["prop", "personal"])
+        self.assertFalse(any(op == "close" for _, op, _ in self.transport_log))
+        restarted = AccountPhase(self.db, self.key, self.accounts, source=self.chart, clock=lambda: 1000)
+        self.addCleanup(restarted.db.close)
+        restarted.step()
+        restarted.inspect()
+        self.assertEqual(restarted.reserved(), {1, 2})
+        self.assertEqual(restarted.public(1)["recovery"]["prop"]["state"], "open")
+        self.assertEqual(sum(op == "open" for _, op, _ in self.transport_log), 2)
+
+    def test_reserved_accounts_cannot_be_changed_and_archive_releases_pair(self):
+        origin = "https://trade.example"
+        auth = {"auth": ("operator", "operator-token")}
+        headers = {"Origin": origin}
+        client = create(self.accounts, "operator-token", origin, self.engine).test_client()
+        self.assertIn("XAU/USD", client.get(PREFIX + "/phase/1", **auth).text)
+        self.engine.start_selected((1, 2), self.settings(120), "2026-12-15")
+        page = client.get(PREFIX + "/phase/1", **auth)
+        csrf = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
+        failed = client.post(PREFIX + "/accounts/1/remove", data=dict(login="1", broker="Broker-A", csrf=csrf),
+                             headers=headers, **auth)
+        self.assertEqual(failed.status_code, 409)
+        self.engine.stop(1)
+        from unittest.mock import patch
+        with patch.object(self.engine, "transport", return_value=dict(state="exposure", positions=1, orders=0)):
+            with self.assertRaises(ValueError):
+                self.engine.archive()
+        self.engine.archive()
+        self.assertEqual(self.engine.reserved(), set())
+        self.assertEqual(self.engine.public(1)["status"], "setup")
+        reports = self.engine.reports()
+        self.assertEqual(reports, [(1, "review")])
+        self.assertNotIn("fixture-secret", repr(self.engine.report(1)))

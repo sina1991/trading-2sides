@@ -411,9 +411,18 @@ def execute(mt, c, op, p):
         return dict(state="spec", day=datetime.fromtimestamp(tick.time, timezone.utc).date().isoformat(),
                     loss=max(losses), tick_size=meta.trade_tick_size,
                     volume_min=meta.volume_min, volume_step=meta.volume_step, volume_max=meta.volume_max)
+    if op == "exposure":
+        positions, orders = mt.positions_get(), mt.orders_get()
+        check(positions is not None and orders is not None)
+        return dict(state="exposure", positions=len(positions), orders=len(orders))
     if op == "ready":
         empty(mt)
         check(p["symbol"] and mt.symbol_select(p["symbol"], True))
+        if p.get("contract_report") is True:
+            meta = mt.symbol_info(p["symbol"])
+            check(meta and math.isfinite(meta.trade_contract_size) and meta.trade_contract_size > 0)
+            return dict(state="ready", currency=a.currency, contract_size=meta.trade_contract_size,
+                        base_asset=meta.currency_base, quote_asset=meta.currency_profit)
         return {"state": "ready"}
     if op in ("snapshot", "probe"):
         return dict(

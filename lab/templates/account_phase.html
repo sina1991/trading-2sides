@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two Sides Trades · فاز ۱</title>
+<style>
+body{background:#111b26;color:#edf3fa;font:16px/1.7 Tahoma,sans-serif;margin:24px}
+main{max-width:48rem;margin:auto}a{color:#a7d6ff}fieldset,section{margin:1rem 0;padding:1rem;border:1px solid #66819c}
+label{display:block;margin:.5rem 0}input,select,button{font:inherit}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<main>
+<a href="{{url_for('dashboard')}}">مدیریت حساب‌ها</a>
+<h1>فاز ۱</h1>
+<p>وضعیت <bdi>{{state.status}}</bdi>{% if state.reason %} · <bdi>{{state.reason}}</bdi>{% endif %}</p>
+{% if error %}<p role="alert">عملیات انجام نشد · <bdi>{{error}}</bdi></p>{% endif %}
+{% if state.status == "setup" %}
+{% if choices|length >= 2 %}
+<form method="post">
+<input type="hidden" name="csrf" value="{{csrf}}">
+{% for role, name in [('prop', 'پراپ'), ('personal', 'شخصی')] %}
+<fieldset>
+<legend>{{name}}</legend>
+<label>حساب <select name="{{role}}_account" required>
+<option value="">انتخاب حساب</option>
+{% for account in choices %}<option value="{{account.id}}">{{account.login}} · {{account.broker}}</option>{% endfor %}
+</select></label>
+<label>نماد طلای XAU/USD در بروکر <input name="{{role}}_symbol" dir="ltr" maxlength="48" required></label>
+<label>حجم به لات <input name="{{role}}_volume" type="number" min="0.000001" step="any" required></label>
+<label>انحراف مجاز به پوینت <input name="{{role}}_deviation" type="number" min="0" required></label>
+{% if role == "prop" %}
+<label>حد ضرر اسمی به ارز حساب <input name="prop_sl" type="number" min="0.01" step="0.01" required></label>
+{% endif %}
+</fieldset>
+{% endfor %}
+<label>تاریخ معاملاتی بروکر <input name="day" type="date" required></label>
+<label><input name="confirm" type="checkbox" value="yes" required> ارسال خودکار سفارش به هر دو حساب انتخاب‌شده را برای یک جفت معامله تأیید می‌کنم.</label>
+<button name="action" value="start">آماده‌سازی و شروع فاز ۱</button>
+</form>
+{% else %}
+<p>برای شروع، دو حساب دارای اتصال و ترمینال اختصاصی لازم است.</p>
+{% endif %}
+{% else %}
+<section>
+<p>پراپ <bdi>{{state.accounts.prop.number}}</bdi> · شخصی <bdi>{{state.accounts.personal.number}}</bdi></p>
+<p>هدف پراپ <bdi>{{state.target}}</bdi> · جفت‌های شروع‌شده <bdi>{{state.count}}</bdi></p>
+{% if state.stage %}<p>آخرین عملیات <bdi>{{state.stage}}</bdi></p>{% endif %}
+{% for title, record in [('جفت جاری', state.pair), ('جفت‌های بسته', state.closed), ('بررسی پس از توقف', state.recovery)] %}
+{% if record %}<details><summary>{{title}}</summary><pre dir="ltr">{{record|tojson(indent=2)}}</pre></details>{% endif %}
+{% endfor %}
+</section>
+{% if state.status in ('armed', 'prop_pending', 'personal_pending', 'paired', 'review') %}
+<form method="post">
+<input type="hidden" name="csrf" value="{{csrf}}">
+{% if state.status == 'review' %}
+<button name="action" value="inspect">بررسی وضعیت سفارش‌ها و پوزیشن‌ها</button>
+{% else %}
+<p>توقف، ارسال خودکار بعدی را متوقف می‌کند. مدیریت پوزیشن باز پس از توقف با اپراتور است.</p>
+<button name="action" value="stop">توقف اجرای خودکار</button>
+{% endif %}
+</form>
+{% endif %}
+{% endif %}
+{% if state.status in ('review', 'ended', 'passed', 'exhausted', 'day_limit') %}
+<form method="post">
+<input type="hidden" name="csrf" value="{{csrf}}">
+<label><input name="acknowledge" type="checkbox" value="yes" required> گزارش اجرای فعلی را بررسی کرده‌ام و می‌خواهم انتخاب حساب برای اجرای بعدی آزاد شود.</label>
+<button name="action" value="archive">بایگانی اجرا و آزاد کردن حساب‌ها</button>
+</form>
+{% endif %}
+{% if reports %}
+<section><h2>گزارش اجراهای بایگانی‌شده</h2>
+<ul>{% for id, status in reports %}<li><a href="{{url_for('phase_report', run_id=id)}}">گزارش اجرا {{id}} · {{status}}</a></li>{% endfor %}</ul>
+</section>
+{% endif %}
+</main>
+</html>

@@ -10,12 +10,13 @@ import re
 import secrets
 import sqlite3
 import time
-from threading import Event
+from threading import Event, Lock
 
 from cryptography.fernet import Fernet
-from flask import Flask, abort, jsonify, redirect, render_template, request, Response, url_for
+from flask import Flask, abort, g, jsonify, redirect, render_template, request, Response, url_for
 from werkzeug.serving import make_server
 
+from .account_phase import AccountPhase, PHASE
 from .broker import probe_error, run_snapshot
 
 PREFIX = "/trading-2sides-next"
@@ -127,6 +128,29 @@ class Accounts:
                 result.append(dict(id=account_id, login=login, broker=server, **quote))
         return result
 
+    def phase_accounts(self, ids):
+        eligible = {entry["id"] for entry in self.public(eligible_only=True)}
+        if not set(ids) <= eligible:
+            raise ValueError("Selected accounts must have recent verified balances")
+        with closing(sqlite3.connect(self.path)) as db:
+            rows = db.execute("""
+                SELECT a.id, a.login, a.server, a.credential, t.terminal
+                FROM accounts AS a JOIN terminal_assignments AS t ON a.id=t.account_id
+                WHERE a.id IN (?, ?)
+            """, ids).fetchall()
+        choices = {i: dict(id=i, login=login, server=server, terminal=terminal,
+                           password=self.vault.decrypt(credential).decode())
+                   for i, login, server, credential, terminal in rows}
+        if len(choices) != 2:
+            raise ValueError("Two assigned terminals are required")
+        return {"prop": choices[ids[0]], "personal": choices[ids[1]]}
+
+    def account_id(self, login, server):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("SELECT id FROM accounts WHERE login=? AND server=?",
+                             (login.strip(), server.strip())).fetchone()
+        return row[0] if row else None
+
     def poll(self):
         with closing(sqlite3.connect(self.path)) as db:
             rows = db.execute("""
@@ -192,20 +216,36 @@ class SnapshotReader:
                     path = str(PureWindowsPath("C:/", *exe.relative_to(root).parts))
                     self.paths.setdefault(path.casefold(), path)
         self.command = command
+        self.locks = {key: Lock() for key in self.paths}
         self.source = Path(__file__).with_name("snapshot.py").read_text(encoding="utf-8")
 
     def __call__(self, credentials):
         terminal = credentials.get("terminal")
         if terminal is None:
             return {"failure": "ACCOUNT_TERMINAL_NOT_CONFIGURED"}
-        return run_snapshot(self.command + ["-c", self.source], [terminal, {key: credentials[key] for key in ("login", "server", "password")}])
+        with self.locks[terminal.casefold()]:
+            return run_snapshot(self.command + ["-c", self.source], [terminal, {
+                key: credentials[key] for key in ("login", "server", "password")
+            }])
+
+    def trade(self, phase, role, credentials, operation, payload):
+        terminal = credentials["terminal"]
+        lock = self.locks.get(terminal.casefold())
+        if lock is None:
+            raise ValueError("Assigned terminal unavailable")
+        source = Path(__file__).with_name("mt5_worker.py").read_text(encoding="utf-8")
+        identity = {key: credentials[key] for key in ("login", "server", "password")}
+        with lock:
+            return run_snapshot(self.command + ["-c", source], [terminal, identity, operation, payload])
 
 
-def create(accounts, token, origin):
+def create(accounts, token, origin, phase=None):
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 8192
     app.jinja_env.globals["dashboard_version"] = VERSION
     csrf = secrets.token_urlsafe(32)
+    mutations = Lock()
+    app.jinja_env.globals["phase_available"] = phase is not None
 
     @app.before_request
     def guard():
@@ -219,6 +259,18 @@ def create(accounts, token, origin):
                 abort(403)
             if not secrets.compare_digest(request.form.get("csrf", "").encode(), csrf.encode()):
                 abort(403)
+
+            mutations.acquire()
+            g.mutations_locked = True
+
+    @app.teardown_request
+    def unlock(_error):
+        if g.pop("mutations_locked", False):
+            mutations.release()
+
+    def verify_unreserved(account_id):
+        if phase is not None and account_id in phase.reserved():
+            abort(409, "Account reserved by phase 1")
 
     @app.after_request
     def headers(response):
@@ -235,7 +287,9 @@ def create(accounts, token, origin):
     def dashboard():
         if request.method == "POST":
             try:
-                accounts.register(request.form["login"], request.form["password"], request.form["broker"])
+                login, server = request.form["login"], request.form["broker"]
+                verify_unreserved(accounts.account_id(login, server))
+                accounts.register(login, request.form["password"], server)
             except (ValueError, KeyError):
                 return render_template("account_dashboard.html", csrf=csrf, invalid=True), 400
             return redirect(url_for("dashboard"), 303)
@@ -243,6 +297,7 @@ def create(accounts, token, origin):
 
     @app.post(PREFIX + "/accounts/<int:account_id>/remove")
     def remove_account(account_id):
+        verify_unreserved(account_id)
         if not accounts.remove(account_id, request.form["login"], request.form["broker"]):
             abort(404)
         return redirect(url_for("dashboard"), 303)
@@ -257,6 +312,7 @@ def create(accounts, token, origin):
 
     @app.post(PREFIX + "/accounts/<int:account_id>/terminal")
     def set_terminal(account_id):
+        verify_unreserved(account_id)
         try:
             changed = accounts.set_terminal(
                 account_id, request.form["login"], request.form["broker"], request.form["terminal"],
@@ -270,6 +326,47 @@ def create(accounts, token, origin):
     @app.get(PREFIX + "/eligible.json")
     def eligible():
         return jsonify(accounts.public(eligible_only=True))
+
+    @app.route(PREFIX + "/phase/1", methods=["GET", "POST"])
+    def phase_one():
+        if phase is None:
+            abort(404)
+        def page(error=None):
+            return render_template("account_phase.html", csrf=csrf, state=phase.public(PHASE),
+                                   choices=accounts.public(eligible_only=True), reports=phase.reports(), error=error)
+        if request.method == "POST":
+            try:
+                action = request.form["action"]
+                if action == "start" and request.form.get("confirm") == "yes":
+                    settings = {role: {key: request.form[f"{role}_{key}"]
+                                       for key in ("symbol", "volume", "deviation")}
+                                for role in ("prop", "personal")}
+                    settings["prop"]["sl"] = request.form["prop_sl"]
+                    ids = tuple(int(request.form[f"{role}_account"]) for role in ("prop", "personal"))
+                    phase.start_selected(ids, settings, request.form["day"])
+                elif action == "stop":
+                    phase.stop(PHASE)
+                elif action == "inspect":
+                    phase.inspect()
+                elif action == "archive" and request.form.get("acknowledge") == "yes":
+                    phase.archive()
+                else:
+                    abort(400)
+            except (ValueError, KeyError) as exc:
+                return page(probe_error(exc)), 409
+            except Exception as exc:
+                return page(probe_error(exc)), 503
+            return redirect(url_for("phase_one"), 303)
+        return page()
+
+    @app.get(PREFIX + "/phase/1/reports/<int:run_id>")
+    def phase_report(run_id):
+        if phase is None:
+            abort(404)
+        report = phase.report(run_id)
+        if report is None:
+            abort(404)
+        return jsonify(report)
 
     @app.get(PREFIX + "/dashboard.js")
     def dashboard_script():
@@ -293,7 +390,8 @@ def main():
         slots = json.loads(Path(os.environ["ACCOUNT_DASHBOARD_TERMINALS"]).read_text())
         reader = SnapshotReader(slots, command, os.environ.get("WINEPREFIX"))
         accounts = Accounts(home / "accounts.sqlite", key, reader, terminals=reader)
-        app = create(accounts, token, os.environ["ACCOUNT_DASHBOARD_ORIGIN"])
+        phase = AccountPhase(home / "phase-one.sqlite", key, accounts)
+        app = create(accounts, token, os.environ["ACCOUNT_DASHBOARD_ORIGIN"], phase)
         from threading import Thread
         stop = Event()
 
@@ -302,9 +400,15 @@ def main():
                 accounts.poll()
                 stop.wait(1)
 
+        def execute_phase():
+            while not stop.is_set():
+                phase.step()
+                stop.wait(1)
+
         server = make_server("127.0.0.1", 8793, app, threaded=True)
         worker = Thread(target=watch, daemon=True)
         worker.start()
+        Thread(target=execute_phase, daemon=True).start()
         try:
             server.serve_forever()
         finally:

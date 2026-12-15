@@ -47,9 +47,12 @@ with closing(sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True))
         if dst.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
             raise SystemExit("Database backup failed verification")
 PY
+if [[ -f $state/phase-one.sqlite ]]; then
+    cp -a "$state/phase-one.sqlite" "$backup/"
+fi
 echo "Backup of $old: $backup"
-install -m 644 lab/account_dashboard.py lab/ACCOUNT_DASHBOARD_VERSION "$app/lab/"
-install -m 644 lab/templates/account_dashboard.{html,js} "$app/lab/templates/"
+install -m 644 lab/account_dashboard.py lab/account_phase.py lab/mt5_worker.py lab/{broker,engine,feeds,immediate,phase_policy}.py lab/ACCOUNT_DASHBOARD_VERSION "$app/lab/"
+install -m 644 lab/templates/account_dashboard.{html,js} lab/templates/account_phase.html "$app/lab/templates/"
 systemctl start "$service"
 for ((attempt=0;attempt<15;attempt++)); do
     if [[ $(curl -s -m2 -o /dev/null -w '%{http_code}'         http://127.0.0.1:8793/trading-2sides-next/ || true) == 401 ]]; then
