@@ -99,6 +99,9 @@ summary { cursor: pointer; }
     <span class="market-state{% if session.active %} open{% endif %}">ورود {% if session.active %}باز{% else %}بسته{% endif %}</span>
     <p><bdi>{{session.day}}</bdi> · <bdi>{{defaults.opens}}</bdi> لندن تا <bdi>{{defaults.closes}}</bdi> نیویورک</p>
 </div>
+{% if state.status == "armed" and state.feed_wait %}
+<p class="notice" role="status">در انتظار دادهٔ تازهٔ Immediate · <bdi>{{state.feed_wait.code}}</bdi></p>
+{% endif %}
 {% if state.reason %}<p class="notice"><bdi>{{state.reason}}</bdi></p>{% endif %}
 {% if error %}<p class="notice error" role="alert">عملیات انجام نشد · <bdi>{{error}}</bdi></p>{% endif %}
 {% if state.status == "setup" %}
