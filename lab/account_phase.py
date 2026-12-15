@@ -9,6 +9,7 @@ from .broker import Direct, probe_error
 from .engine import Lab, OPPOSITE, ROLES, initial, require
 
 PHASE = 1
+ENTRY_STRATEGIES = {"immediate": "Immediate · اسپایک و فاصلهٔ قیمتی", "spike": "اسپایک · ورود پس از بسته‌شدن کندل"}
 LOCKED = {"armed", "prop_pending", "personal_pending", "paired", "review", "day_limit"}
 
 
@@ -24,6 +25,11 @@ class AccountPhase(Direct):
                     id INTEGER PRIMARY KEY, finished INTEGER NOT NULL, status TEXT NOT NULL, report BLOB NOT NULL
                 )
             """)
+
+    def entry_chart(self, state, source=None):
+        if source is None and state.get("entry_strategy") == "spike":
+            return immediate.chart("spike")
+        return super().entry_chart(state, source)
 
     def reserved(self):
         state = self.load(PHASE)
@@ -51,7 +57,9 @@ class AccountPhase(Direct):
             "bracket": manual if role == "prop" else None,
         }) for role in ROLES}
 
-    def start_selected(self, ids, settings, distance, target, manual=None):
+    def start_selected(self, ids, settings, distance, target, manual=None, strategy="immediate"):
+        if manual is None and strategy not in ENTRY_STRATEGIES:
+            raise ValueError("استراتژی ورود نامعتبر است")
         target = float(target)
         require(math.isfinite(target) and target > 0)
         if manual is None:
@@ -103,8 +111,10 @@ class AccountPhase(Direct):
             state.pop("manual_entry", None)
             state.pop("stop_distance", None)
             if manual is None:
+                state["entry_strategy"] = strategy
                 state["stop_distance"] = distance
             else:
+                state.pop("entry_strategy", None)
                 tp_cash = float(prop["take_cash"])
                 require(math.isfinite(tp_cash) and tp_cash > 0)
                 state["manual_entry"] = dict(manual, take_cash=tp_cash)
