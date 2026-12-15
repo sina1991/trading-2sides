@@ -37,7 +37,27 @@
 
 ## lab
 
+### [lab/ACCOUNT_DASHBOARD_VERSION](../../lab/ACCOUNT_DASHBOARD_VERSION)
+
 ### [lab/__init__.py](../../lab/__init__.py)
+
+### [lab/account_dashboard.py](../../lab/account_dashboard.py)
+
+- [`PREFIX`](../../lab/account_dashboard.py#L21) · 21
+- [`VERSION`](../../lab/account_dashboard.py#L22) · 22
+- [`POLL_SECONDS`](../../lab/account_dashboard.py#L23) · 23
+- [`FRESH_SECONDS`](../../lab/account_dashboard.py#L24) · 24
+- [`Accounts`](../../lab/account_dashboard.py#L27) · 27
+- [`Accounts.__init__`](../../lab/account_dashboard.py#L28) · 28
+- [`Accounts.register`](../../lab/account_dashboard.py#L45) · 45
+- [`Accounts.public`](../../lab/account_dashboard.py#L59) · 59
+- [`Accounts.poll`](../../lab/account_dashboard.py#L71) · 71
+- [`Accounts._poll_one`](../../lab/account_dashboard.py#L82) · 82
+- [`SnapshotReader`](../../lab/account_dashboard.py#L105) · 105
+- [`SnapshotReader.__init__`](../../lab/account_dashboard.py#L106) · 106
+- [`SnapshotReader.__call__`](../../lab/account_dashboard.py#L121) · 121
+- [`create`](../../lab/account_dashboard.py#L128) · 128
+- [`main`](../../lab/account_dashboard.py#L184) · 184
 
 ### [lab/app.py](../../lab/app.py)
 
@@ -236,6 +256,10 @@
 
 - [`snapshot`](../../lab/snapshot.py#L7) · 7
 
+### [lab/templates/account_dashboard.html](../../lab/templates/account_dashboard.html)
+
+### [lab/templates/account_dashboard.js](../../lab/templates/account_dashboard.js)
+
 ### [lab/templates/chain.html](../../lab/templates/chain.html)
 
 ### [lab/templates/dashboard.html](../../lab/templates/dashboard.html)
@@ -356,6 +380,10 @@
 
 ### [scripts/twosides-lab.service](../../scripts/twosides-lab.service)
 
+### [scripts/update-account-dashboard.sh](../../scripts/update-account-dashboard.sh)
+
+- [`rollback`](../../scripts/update-account-dashboard.sh#L28) · 28
+
 ### [scripts/update-demo-quotes.sh](../../scripts/update-demo-quotes.sh)
 
 ### [scripts/update-demo-review.sh](../../scripts/update-demo-review.sh)
@@ -400,6 +428,13 @@
 ### [tests/login.py](../../tests/login.py)
 
 ### [tests/test.cjs](../../tests/test.cjs)
+
+### [tests/test_account_dashboard.py](../../tests/test_account_dashboard.py)
+
+- [`AccountDashboardTests`](../../tests/test_account_dashboard.py#L11) · 11
+- [`AccountDashboardTests.setUp`](../../tests/test_account_dashboard.py#L12) · 12
+- [`AccountDashboardTests.snapshot`](../../tests/test_account_dashboard.py#L23) · 23
+- [`AccountDashboardTests.test_registration_polling_and_eligibility`](../../tests/test_account_dashboard.py#L29) · 29
 
 ### [tests/test_binding.py](../../tests/test_binding.py)
 
@@ -686,6 +721,8 @@
 ### [.github/workflows/release.yml](../../.github/workflows/release.yml)
 
 ## docs
+
+### [docs/ACCOUNT-DASHBOARD.md](../../docs/ACCOUNT-DASHBOARD.md)
 
 ### [docs/ARCHITECTURE-STATUS.md](../../docs/ARCHITECTURE-STATUS.md)
 

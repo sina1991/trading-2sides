@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Two Sides Trades · مدیریت حساب‌ها</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111b26;color:#edf3fa;font:16px/1.7 Tahoma,sans-serif}main{max-width:900px;margin:auto;padding:24px}section{background:#1b2939;border:1px solid #405068;border-radius:12px;padding:18px;margin:16px 0}h1,h2{margin:0 0 12px}label{display:block;margin-bottom:12px}input,button{font:inherit;border:1px solid #66819c;border-radius:7px;padding:8px;color:inherit;background:#132031}input{display:block;width:100%}button{background:#20685c;cursor:pointer}table{width:100%;border-collapse:collapse;min-width:620px}th,td{text-align:right;border-bottom:1px solid #405068;padding:8px}.scroll{overflow:auto}.error{color:#ffb4a9}
+</style>
+<main data-snapshots="{{url_for('snapshots')}}">
+<h1>Two Sides Trades</h1>
+<p>داشبورد مدیریت حساب‌ها · نسخه <bdi>{{dashboard_version}}</bdi></p>
+<section>
+<h2>ثبت حساب MT5</h2>
+{% if invalid %}<p role="alert" class="error">شماره حساب، رمز و نام سرور بروکر را بررسی کنید.</p>{% endif %}
+<form method="post" autocomplete="off">
+<input type="hidden" name="csrf" value="{{csrf}}">
+<label>شماره حساب<input name="login" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required></label>
+<label>رمز معاملاتی<input name="password" type="password" autocomplete="new-password" maxlength="512" required></label>
+<label>بروکر (نام سرور MT5)<input name="broker" maxlength="128" required></label>
+<button>ثبت حساب</button>
+</form>
+</section>
+<section>
+<h2>پایش حساب‌ها</h2>
+<p id="status" role="status">در حال دریافت وضعیت حساب‌ها</p>
+<div class="scroll"><table>
+<thead><tr><th>حساب</th><th>بروکر</th><th>وضعیت</th><th>موجودی</th><th>اکوییتی</th><th>آخرین بررسی</th></tr></thead>
+<tbody id="accounts"></tbody>
+</table></div>
+</section>
+</main>
+<script defer src="{{url_for('dashboard_script')}}"></script>
+</html>
