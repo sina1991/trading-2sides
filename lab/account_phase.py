@@ -6,7 +6,7 @@ from decimal import Decimal, ROUND_CEILING
 
 from . import immediate, phase_policy
 from .broker import Direct, probe_error
-from .engine import ROLES, initial, require
+from .engine import Lab, ROLES, initial, require
 
 PHASE = 1
 LOCKED = {"armed", "prop_pending", "personal_pending", "paired", "review", "day_limit"}
@@ -37,9 +37,16 @@ class AccountPhase(Direct):
             "stop_distance": distance if role == "prop" else None,
         }) for role in ROLES}
 
-    def start_selected(self, ids, settings, distance, target):
-        distance, target = float(distance), float(target)
-        require(all(math.isfinite(value) and value > 0 for value in (distance, target)))
+    def start_selected(self, ids, settings, distance, target, manual=None):
+        target = float(target)
+        require(math.isfinite(target) and target > 0)
+        if manual is None:
+            distance = float(distance)
+            require(math.isfinite(distance) and distance > 0)
+        else:
+            manual = dict(side=manual["side"], stop=float(manual["stop"]), take=float(manual["take"]))
+            require(manual["side"] in ("BUY", "SELL")
+                    and all(math.isfinite(value) and value > 0 for value in (manual["stop"], manual["take"])))
         settings = {role: dict(settings[role]) for role in ROLES}
         with self.lock[PHASE]:
             state = self.load(PHASE)
@@ -55,7 +62,8 @@ class AccountPhase(Direct):
                 report = self.transport(PHASE, role, account, "ready",
                                         {"symbol": settings[role]["symbol"], "contract_report": True,
                                          "volume": settings[role]["volume"],
-                                         "stop_distance": distance if role == "prop" else None})
+                                         "stop_distance": distance if role == "prop" and manual is None else None,
+                                         "bracket": manual if role == "prop" else None})
                 require(report["state"] == "ready")
                 reports[role] = report
                 require(self.check(PHASE, state, role))
@@ -72,17 +80,37 @@ class AccountPhase(Direct):
             confirmed_target = round(quote["balance"] * (1 + target / 100), 2)
             require(math.isfinite(confirmed_target) and confirmed_target > quote["balance"])
             settings["prop"]["sl"] = nominal
+            state.update(target_percent=target, session=session, configuration_pending=True)
+            state.pop("manual_entry", None)
+            state.pop("stop_distance", None)
+            if manual is None:
+                state["stop_distance"] = distance
+            else:
+                tp_cash = float(prop["take_cash"])
+                require(math.isfinite(tp_cash) and tp_cash > 0)
+                state["manual_entry"] = dict(manual, take_cash=tp_cash)
             self.save(PHASE, state, "accounts selected and verified")
             current = phase_policy.trading_session(self.clock())
             require(current["active"] and current["day"] == session["day"])
-            self.start(PHASE, settings, session["day"])
+            if manual is None:
+                self.start(PHASE, settings, session["day"])
+            else:
+                Lab.start(self, PHASE, settings, session["day"])
             state = self.load(PHASE)
-            state.update(target=round(state["base"] * (1 + target / 100), 2),
-                         target_percent=target, stop_distance=distance, session=session)
+            state["target"] = round(state["base"] * (1 + target / 100), 2)
+            state.pop("configuration_pending")
             self.save(PHASE, state, "session and parameters confirmed")
 
     def intent(self, i, state, role, side):
         intent = super().intent(i, state, role, side)
+        manual = state.get("manual_entry")
+        if manual is not None:
+            if role == "prop":
+                intent.update(bracket=manual, tp=manual["take_cash"])
+            else:
+                settings = state["settings"]
+                expected = round(manual["take_cash"] * settings["personal"]["volume"] / settings["prop"]["volume"], 2)
+                intent.update(expected_loss=expected, guard_loss=expected + phase_policy.PERSONAL_GUARD_MARGIN)
         if role == "prop":
             quote = state["quotes"][role]
             require(intent["sl"] <= phase_policy.TRADE_RISK_PERCENT / 100 * min(
@@ -101,6 +129,9 @@ class AccountPhase(Direct):
         with self.lock[i]:
             state = self.load(i)
             if state["status"] == "armed":
+                if state.get("configuration_pending"):
+                    self.halt(i, state, "configuration confirmation incomplete")
+                    return
                 session = phase_policy.trading_session(self.clock())
                 if state["count"] >= 1:
                     self.save(i, dict(state, status="ended"), "first pair completed")

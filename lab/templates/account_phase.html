@@ -45,13 +45,31 @@ label{display:block;margin:.5rem 0}input,select,button{font:inherit}pre{white-sp
 {% endfor %}
 <button name="action" value="preview">پیش‌نمایش نمادها و شرایط بروکر</button>
 <label><input name="confirm" type="checkbox" value="yes"> ارسال خودکار سفارش به هر دو حساب انتخاب‌شده را برای یک جفت معامله تأیید می‌کنم.</label>
-<button name="action" value="start" {% if not session.active %}disabled{% endif %}>آماده‌سازی و شروع فاز ۱</button>
+<fieldset>
+<legend>اجرای خودکار</legend>
+<p>ورود پس از سیگنال استراتژی فاز.</p>
+<button name="action" value="start" {% if not session.active %}disabled{% endif %}>شروع خودکار</button>
+</fieldset>
+<fieldset>
+<legend>ورود مستقیم</legend>
+<label>جهت پراپ <select name="direct_side">
+<option value="">انتخاب جهت</option>
+<option value="BUY" {% if values.get('direct_side') == 'BUY' %}selected{% endif %}>BUY</option>
+<option value="SELL" {% if values.get('direct_side') == 'SELL' %}selected{% endif %}>SELL</option>
+</select></label>
+<label>قیمت TP پراپ <input name="direct_tp" type="number" step="any" min="0.000001" value="{{values.get('direct_tp', '')}}"></label>
+<label>قیمت SL پراپ <input name="direct_sl" type="number" step="any" min="0.000001" value="{{values.get('direct_sl', '')}}"></label>
+<p>طرف شخصی طبق زنجیره، پس از تأیید پراپ در جهت مخالف وارد می‌شود.</p>
+<button name="action" value="direct" {% if not session.active %}disabled{% endif %}>شروع ورود مستقیم</button>
+</fieldset>
 </form>
 {% else %}
 <p>برای شروع، دو حساب دارای اتصال و ترمینال اختصاصی لازم است.</p>
 {% endif %}
 {% else %}
 <section>
+<p>روش شروع {% if state.manual_entry %}ورود مستقیم{% else %}خودکار{% endif %}</p>
+<p>تا بایگانی این اجرا، شروع دستی و خودکار اجرای دیگر در دسترس نیست.</p>
 <p>پراپ <bdi>{{state.accounts.prop.number}}</bdi> · شخصی <bdi>{{state.accounts.personal.number}}</bdi></p>
 <p>هدف پراپ <bdi>{{state.target}}</bdi> · جفت‌های شروع‌شده <bdi>{{state.count}}</bdi></p>
 {% if state.stage %}<p>آخرین عملیات <bdi>{{state.stage}}</bdi></p>{% endif %}

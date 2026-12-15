@@ -126,6 +126,7 @@ class AccountPhaseTests(unittest.TestCase):
         home = Path(directory.name)
         key = Fernet.generate_key()
         self.transport_log = []
+        self.open_payloads = []
         self.fail_personal = False
 
         def snapshot(credential):
@@ -159,11 +160,13 @@ class AccountPhaseTests(unittest.TestCase):
             return self.snapshot(credentials)
         if op in ("ready", "configuration"):
             return dict(state=op, currency="USD", contract_size=100, base_asset="XAU", quote_asset="USD",
-                        stop_cash=float(payload.get("stop_distance") or 0), symbols=["XAUUSD.a", "XAUUSD.b"],
+                        stop_cash=float(payload.get("stop_distance") or (10 if payload.get("bracket") else 0)),
+                        take_cash=25, symbols=["XAUUSD.a", "XAUUSD.b"],
                         minimum=0.01, maximum=100, step=0.01)
         if op == "check":
             return dict(state="ready")
         if op == "open":
+            self.open_payloads.append((role, payload))
             if role == "personal" and self.fail_personal:
                 raise TimeoutError("response lost")
             return dict(state="filled", position=10, order_id=11, deal=12,
@@ -285,3 +288,32 @@ class AccountPhaseTests(unittest.TestCase):
         self.assertEqual(summer_offset["closes"], instant(6, 15, 21))
         self.assertFalse(trading_session(instant(6, 15, 21))["active"])
         self.assertFalse(trading_session(instant(6, 14, 12))["active"])
+
+    def test_direct_entry_uses_selected_brackets_without_strategy(self):
+        def no_strategy():
+            self.fail("Direct entry must not read the strategy feed")
+        self.engine.source = no_strategy
+        manual = dict(side="SELL", stop="3005", take="2990")
+        self.engine.start_selected((1, 2), self.settings(120), "", 8, manual=manual)
+        self.now += 3
+        self.engine.step()
+        self.assertEqual(self.engine.public(1)["status"], "paired")
+        prop, personal = self.open_payloads
+        self.assertEqual((prop[0], prop[1]["side"], personal[0], personal[1]["side"]),
+                         ("prop", "SELL", "personal", "BUY"))
+        self.assertEqual((prop[1]["bracket"]["take"], prop[1]["bracket"]["stop"]), (2990, 3005))
+        self.assertNotIn("bracket", personal[1])
+
+    def test_automatic_run_blocks_direct_start_until_resolved(self):
+        self.engine.start_selected((1, 2), self.settings(120), 120, 8)
+        prior = list(self.transport_log)
+        with self.assertRaises(ValueError):
+            self.engine.start_selected((1, 2), self.settings(120), "", 8,
+                                       manual=dict(side="BUY", stop=2990, take=3005))
+        self.assertEqual(prior, self.transport_log)
+        self.engine.stop(1)
+        with self.assertRaises(ValueError):
+            self.engine.start_selected((1, 2), self.settings(120), "", 8,
+                                       manual=dict(side="BUY", stop=2990, take=3005))
+        self.engine.archive()
+        self.assertEqual(self.engine.public(1)["status"], "setup")

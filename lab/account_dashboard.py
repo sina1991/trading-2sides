@@ -342,8 +342,8 @@ def create(accounts, token, origin, phase=None):
         if request.method == "POST":
             try:
                 action = request.form["action"]
-                if action in ("preview", "start"):
-                    if action == "start" and request.form.get("confirm") != "yes":
+                if action in ("preview", "start", "direct"):
+                    if action in ("start", "direct") and request.form.get("confirm") != "yes":
                         abort(400)
                     settings = {role: {key: request.form[f"{role}_{key}"]
                                        for key in ("symbol", "volume", "deviation")}
@@ -351,7 +351,14 @@ def create(accounts, token, origin, phase=None):
                     ids = tuple(int(request.form[f"{role}_account"]) for role in ("prop", "personal"))
                     if action == "preview":
                         return page(quotes=phase.preview(ids, settings, request.form["stop_distance"]))
-                    phase.start_selected(ids, settings, request.form["stop_distance"], request.form["target_percent"])
+                    manual = None
+                    if action == "direct":
+                        if not all(request.form.get(key) for key in ("direct_side", "direct_tp", "direct_sl")):
+                            raise ValueError("جهت، TP و SL ورود مستقیم را وارد کنید")
+                        manual = dict(side=request.form["direct_side"], stop=request.form["direct_sl"],
+                                      take=request.form["direct_tp"])
+                    phase.start_selected(ids, settings, request.form["stop_distance"], request.form["target_percent"],
+                                         manual=manual)
                 elif action == "stop":
                     phase.stop(PHASE)
                 elif action == "inspect":

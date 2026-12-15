@@ -89,6 +89,22 @@ def quote(mt, symbol, report, demo):
         time.sleep(.1)
 
 
+def bracket_values(mt, p, entry, kind, meta):
+    bracket = p["bracket"]
+    buy = kind == mt.ORDER_TYPE_BUY
+    check(bracket["side"] == ("BUY" if buy else "SELL"))
+    stop, take = bracket["stop"], bracket["take"]
+    for price in (stop, take):
+        check(math.isfinite(price) and price > 0 and meta.trade_tick_size > 0
+              and abs(price / meta.trade_tick_size - round(price / meta.trade_tick_size)) < 1e-7)
+    check(stop < entry < take if buy else take < entry < stop)
+    loss = mt.order_calc_profit(kind, p["symbol"], p["volume"], entry, stop)
+    profit = mt.order_calc_profit(kind, p["symbol"], p["volume"], entry, take)
+    check(loss is not None and profit is not None
+          and math.isfinite(loss) and math.isfinite(profit) and loss < 0 < profit)
+    return -loss, profit
+
+
 def prepare(mt, p, closing=None, *, report=None, demo=False):
     if report is None:
         report = {}
@@ -137,7 +153,11 @@ def prepare(mt, p, closing=None, *, report=None, demo=False):
         if p["role"] == "prop":
             sign = 1 if buy else -1
             report["stage"] = "SL_CALC"
-            if "stop_distance" in p:
+            if "bracket" in p:
+                loss, _ = bracket_values(mt, p, entry, kind, meta)
+                check(loss <= p["sl"] + 1e-6)
+                req["sl"], req["tp"] = p["bracket"]["stop"], p["bracket"]["take"]
+            elif "stop_distance" in p:
                 desired = (entry - sign * p["stop_distance"]) / meta.trade_tick_size
                 ticks = math.ceil(desired - 1e-8) if buy else math.floor(desired + 1e-8)
                 stop = round(ticks * meta.trade_tick_size, meta.digits)
@@ -148,7 +168,8 @@ def prepare(mt, p, closing=None, *, report=None, demo=False):
             else:
                 req["sl"] = price_for_cash(mt, kind, p, entry, -p["sl"], -sign, meta)
             report["stage"] = "TP_CALC"
-            req["tp"] = price_for_cash(mt, kind, p, entry, p["tp"], sign, meta)
+            if "bracket" not in p:
+                req["tp"] = price_for_cash(mt, kind, p, entry, p["tp"], sign, meta)
         else:
             check("sl" not in p and "tp" not in p)
             if "guard_loss" in p:
@@ -403,6 +424,14 @@ def configuration(mt, a, p, *, require_trade=False):
                     and abs(volume / meta.volume_step - round(volume / meta.volume_step)) < 1e-7)
     if require_trade:
         check(valid_volume)
+    if valid_volume and p.get("bracket") is not None:
+        check(mt.symbol_select(symbol, True))
+        tick = mt.symbol_info_tick(symbol)
+        check(tick and 0 < tick.bid <= tick.ask)
+        buy = p["bracket"]["side"] == "BUY"
+        kind = mt.ORDER_TYPE_BUY if buy else mt.ORDER_TYPE_SELL
+        result["stop_cash"], result["take_cash"] = bracket_values(
+            mt, dict(p, volume=volume), tick.ask if buy else tick.bid, kind, meta)
     if valid_volume and p.get("stop_distance") is not None:
         distance = float(p["stop_distance"])
         check(math.isfinite(distance) and distance > 0 and mt.symbol_select(symbol, True))

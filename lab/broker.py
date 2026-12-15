@@ -374,7 +374,7 @@ class Direct(Lab):
             state = "exhausted"
         elif s["quotes"]["prop"]["balance"] >= s["target"]:
             state = "passed"
-        elif reason == "tp":
+        elif reason == "tp" and not s.get("manual_entry"):
             self.halt(i, s, "TP below target")
             return
         elif (
@@ -415,24 +415,28 @@ class Direct(Lab):
                     require(
                         abs(s["quotes"][role]["balance"] - s[base] - s[net]) < 0.005
                     )
-                s["stage"] = "HPR"
-                wait = s.get("feed_wait", {})
-                if self.clock() < wait.get("retry_at", 0):
-                    return
-                try:
-                    chart = (source or self.source)()
-                except (FeedPending, OSError, HTTPException) as exc:
-                    if not getattr(self, "chain", False):
-                        raise
-                    code = str(exc) if isinstance(exc, FeedPending) else "NETWORK"
-                    n = wait.get("attempts", 0) + 1
-                    delay = 30 if code == "HTTP_429" else min(30, 2 ** min(n, 5))
-                    s["feed_wait"] = dict(code=code, attempts=n, retry_at=self.clock()+delay)
-                    self.save(i, s, "feed waiting " + code if code != wait.get("code") else None)
-                    return
-                hit = feeds.signal(chart, self.clock())
-                if s.pop("feed_wait", None):
-                    self.save(i, s, "feed recovered")
+                manual = s.get("manual_entry")
+                if manual is not None:
+                    hit = (int(self.clock()), OPPOSITE[manual["side"]])
+                else:
+                    s["stage"] = "HPR"
+                    wait = s.get("feed_wait", {})
+                    if self.clock() < wait.get("retry_at", 0):
+                        return
+                    try:
+                        chart = (source or self.source)()
+                    except (FeedPending, OSError, HTTPException) as exc:
+                        if not getattr(self, "chain", False):
+                            raise
+                        code = str(exc) if isinstance(exc, FeedPending) else "NETWORK"
+                        n = wait.get("attempts", 0) + 1
+                        delay = 30 if code == "HTTP_429" else min(30, 2 ** min(n, 5))
+                        s["feed_wait"] = dict(code=code, attempts=n, retry_at=self.clock()+delay)
+                        self.save(i, s, "feed waiting " + code if code != wait.get("code") else None)
+                        return
+                    hit = feeds.signal(chart, self.clock())
+                    if s.pop("feed_wait", None):
+                        self.save(i, s, "feed recovered")
                 if hit and hit[0] > max(s["last"], s["armed_at"]):
                     s["stage"] = "risk limit"
                     loss = s["settings"]["prop"]["sl"]
