@@ -213,6 +213,7 @@ class Direct(Lab):
         return self.transport(i, r, s["accounts"][r], op, p)
 
     def order(self, i, s, r, op, p):
+        require(not p.get("ea_owned") or op == "open" and getattr(self, "ea_runtime", False))
         require(not self.cancel[i].is_set())
         s["status"] = r + "_pending"
         self.save(i, s, r + " " + op + " reserved")
@@ -220,7 +221,7 @@ class Direct(Lab):
         ack = self.request(i, s, r, op, p)
         s["pair"][r][op] = {
             k: ack[k]
-            for k in ("code", "order_id", "deal", "position", "volume", "reason", "attempts", "duration_ms", "entry_ms", "evidence", "confirm_ms", "price", "sent_ms", "stop_price", "target_price")
+            for k in ("code", "order_id", "deal", "position", "volume", "reason", "attempts", "duration_ms", "entry_ms", "evidence", "confirm_ms", "price", "sent_ms", "ipc_ms", "stop_price", "target_price")
             if k in ack
         }
         require(ack["state"] in ("filled", "partial", "unconfirmed", "open", "closed"))
@@ -287,6 +288,9 @@ class Direct(Lab):
             personal = self.request(
                 i, s, "personal", "status", pair["personal"]["receipt"]
             )
+            if (pair["personal"]["receipt"].get("ea_owned") and prop["state"] == "open"
+                    and personal["state"] == "closed"):
+                prop = self.request(i, s, "prop", "status", pair["prop"]["receipt"])
         except (OSError, subprocess.SubprocessError):
             # Only retry observations, never a submission with unknown outcome.
             if not s.get("exit_only"):
