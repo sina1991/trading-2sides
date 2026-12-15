@@ -13,6 +13,8 @@ LOCKED = {"armed", "prop_pending", "personal_pending", "paired", "review", "day_
 
 
 class AccountPhase(Direct):
+    retry_feed = True
+
     def __init__(self, path, key, accounts, source=immediate.chart, **options):
         self.registry = accounts
         super().__init__(path, key, transport=accounts.terminals.trade, source=source, **options)
