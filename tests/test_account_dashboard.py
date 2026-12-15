@@ -51,10 +51,9 @@ class AccountDashboardTests(unittest.TestCase):
         self.accounts.poll()
         self.assertEqual(self.client.get(snapshots, **self.auth).json[0]["diagnostic"], "TERMINAL_OFFLINE")
 
-    def test_removal_requires_confirmation_form_and_releases_terminal(self):
+    def test_manual_assignment_conflict_release_and_reuse(self):
         path = r"C:\Accounts\Slot01\terminal64.exe"
-        slots = [{"broker": "MetaQuotes-Demo", "login": "1234", "terminal": path}]
-        reader = SnapshotReader(slots, [])
+        reader = SnapshotReader([{"terminal": path}], [])
         observed = []
 
         def snapshot(account):
@@ -70,19 +69,40 @@ class AccountDashboardTests(unittest.TestCase):
         client = create(accounts, "operator-token", self.origin).test_client()
         page = client.get(PREFIX + "/", **self.auth)
         csrf = re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
-        accounts.poll()
-        owner, waiting = accounts.public()
-        self.assertEqual(waiting["diagnostic"], "ACCOUNT_TERMINAL_NOT_CONFIGURED")
-        url = f"{PREFIX}/accounts/{owner['id']}/remove"
-        data = dict(login=owner["login"], broker=owner["broker"], csrf=csrf)
-        self.assertEqual(client.get(url, **self.auth).status_code, 405)
-        self.assertEqual(client.post(url, data=data, **self.auth).status_code, 403)
         headers = {"Origin": self.origin}
-        self.assertEqual(client.post(url, data={**data, "login": "6789"},
-                                     headers=headers, **self.auth).status_code, 404)
-        self.assertEqual(client.post(url, data=data, headers=headers, **self.auth).status_code, 303)
-        self.assertEqual(client.get(PREFIX + "/eligible.json", **self.auth).json, [])
+        accounts.poll()
+        first, second = accounts.public()
+        self.assertEqual(observed, [])
+
+        def submit(account, terminal, action="terminal", origin=headers):
+            url = f"{PREFIX}/accounts/{account['id']}/{action}"
+            data = dict(login=account["login"], broker=account["broker"], csrf=csrf, terminal=terminal)
+            return client.post(url, data=data, headers=origin, **self.auth)
+
+        self.assertEqual(submit(first, path, origin={}).status_code, 403)
+        self.assertEqual(submit(first, path + ".tampered").status_code, 409)
+        self.assertEqual(submit(first, path).status_code, 303)
+        self.assertEqual(submit(second, path).status_code, 409)
+        accounts.poll()
+        self.assertEqual([row["login"] for row in accounts.public(eligible_only=True)], ["1234"])
+        self.assertEqual(submit(first, "").status_code, 303)
+        self.assertEqual(len(accounts.public()), 2)
+        self.assertEqual(client.get(PREFIX + "/terminals.json", **self.auth).json,
+                         [{"path": path, "owner_id": None}])
+        self.assertEqual(submit(second, path).status_code, 303)
         restarted = Accounts(self.database, key, snapshot, lambda: self.now, terminals=reader)
         restarted.poll()
         self.assertEqual(observed, [("1234", path), ("6789", path)])
-        self.assertEqual([row["login"] for row in restarted.public(eligible_only=True)], ["6789"])
+        self.assertEqual(submit(second, "", "remove").status_code, 303)
+        self.assertEqual(restarted.public(eligible_only=True), [])
+        self.assertEqual(restarted.terminal_options(), [{"path": path, "owner_id": None}])
+
+    def test_discovers_independent_slots(self):
+        prefix = self.database.parent / "wine"
+        terminal = prefix / "drive_c" / "Accounts" / "Slot01" / "terminal64.exe"
+        terminal.parent.mkdir(parents=True)
+        terminal.touch()
+        linked = terminal.parent.parent / "Linked"
+        linked.symlink_to(terminal.parent, target_is_directory=True)
+        reader = SnapshotReader([], [], prefix)
+        self.assertEqual(list(reader.paths.values()), [r"C:\Accounts\Slot01\terminal64.exe"])

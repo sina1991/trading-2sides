@@ -4,6 +4,10 @@ const endpoint = document.querySelector('main').dataset.snapshots;
 const dialog = document.querySelector('#account-details');
 const fields = document.querySelector('#account-fields');
 const removal = document.querySelector('#remove-account');
+const assignment = document.querySelector('#assign-terminal');
+const terminalStatus = document.querySelector('#terminal-status');
+let detailsRequest;
+dialog.addEventListener('close', () => detailsRequest?.abort());
 document.querySelector('#close-details').addEventListener('click', () => dialog.close());
 removal.addEventListener('submit', event => {
     if (!window.confirm('این حساب از داشبورد حذف شود؟')) event.preventDefault();
@@ -21,7 +25,7 @@ function accountValues(account) {
         account.checked ? new Date(account.checked * 1000).toLocaleString('fa-IR') : '—',
     ];
 }
-function showDetails(account) {
+async function showDetails(account) {
     const labels = ['حساب', 'بروکر', 'وضعیت', 'موجودی', 'اکوییتی', 'آخرین بررسی'];
     const values = accountValues(account);
     fields.replaceChildren();
@@ -32,10 +36,34 @@ function showDetails(account) {
         detail.textContent = values[index];
         fields.append(term, detail);
     }
-    removal.action = removal.dataset.action.replace('/0/remove', '/' + account.id + '/remove');
-    removal.elements.login.value = account.login;
-    removal.elements.broker.value = account.broker;
+    for (const [form, action] of [[removal, 'remove'], [assignment, 'terminal']]) {
+        form.action = form.dataset.action.replace('/0/' + action, '/' + account.id + '/' + action);
+        form.elements.login.value = account.login;
+        form.elements.broker.value = account.broker;
+    }
+    detailsRequest?.abort();
+    detailsRequest = new AbortController();
+    const {signal} = detailsRequest;
+    const select = assignment.elements.terminal;
+    const save = assignment.querySelector('button');
+    save.disabled = true;
+    select.replaceChildren(new Option('بدون ترمینال (آزاد کردن)', ''));
+    terminalStatus.textContent = 'در حال دریافت فهرست ترمینال‌ها';
     dialog.showModal();
+    try {
+        const response = await fetch(document.querySelector('main').dataset.terminals, {signal});
+        if (!response.ok) throw new Error('Request failed');
+        const terminals = await response.json();
+        if (signal.aborted) return;
+        const available = terminals.filter(item => item.owner_id === null || item.owner_id === account.id);
+        for (const item of available) {
+            select.add(new Option(item.path, item.path, false, item.owner_id === account.id));
+        }
+        terminalStatus.textContent = available.length ? '' : 'ترمینال آزادی برای تخصیص وجود ندارد.';
+        save.disabled = available.length === 0;
+    } catch {
+        if (!signal.aborted) terminalStatus.textContent = 'دریافت فهرست ترمینال‌ها ناموفق بود.';
+    }
 }
 async function refresh() {
     try {

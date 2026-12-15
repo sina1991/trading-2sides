@@ -43,15 +43,22 @@ class Accounts:
                 )
             """)
 
-        with closing(sqlite3.connect(path)) as db, db:
+            if "assignment_version" not in {row[1] for row in db.execute("PRAGMA table_info(accounts)")}:
+                db.execute("ALTER TABLE accounts ADD COLUMN assignment_version INTEGER NOT NULL DEFAULT 0")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS terminal_assignments (
                     account_id INTEGER PRIMARY KEY,
                     terminal TEXT NOT NULL COLLATE NOCASE UNIQUE
                 )
             """)
-
-            db.execute("CREATE TABLE IF NOT EXISTS released_terminals (terminal TEXT PRIMARY KEY COLLATE NOCASE)")
+            if self.terminals is not None:
+                for account_id, terminal in db.execute("SELECT account_id, terminal FROM terminal_assignments").fetchall():
+                    if terminal.casefold() not in self.terminals.paths:
+                        db.execute("DELETE FROM terminal_assignments WHERE account_id=?", (account_id,))
+                db.execute("""
+                    UPDATE accounts SET quote=NULL WHERE id NOT IN
+                    (SELECT account_id FROM terminal_assignments)
+                """)
 
     def remove(self, account_id, login, server):
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -60,17 +67,39 @@ class Accounts:
                 (account_id, login, server),
             ).rowcount
             if deleted:
-                assignment = db.execute(
-                    "SELECT terminal FROM terminal_assignments WHERE account_id=?", (account_id,),
-                ).fetchone()
-                path = assignment[0] if assignment else None
-                if path is None and self.terminals is not None:
-                    path = self.terminals.slots.get((server.casefold(), login))
-                if path is not None:
-                    db.execute("INSERT OR IGNORE INTO released_terminals VALUES (?)",
-                               (str(PureWindowsPath(path)),))
                 db.execute("DELETE FROM terminal_assignments WHERE account_id=?", (account_id,))
             return bool(deleted)
+
+    def terminal_options(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            owners = {terminal.casefold(): account_id for account_id, terminal in
+                      db.execute("SELECT account_id, terminal FROM terminal_assignments")}
+        return [dict(path=path, owner_id=owners.get(key)) for key, path in
+                (self.terminals.paths.items() if self.terminals is not None else ())]
+
+    def set_terminal(self, account_id, login, server, terminal):
+        path = self.terminals.paths.get(terminal.casefold()) if terminal and self.terminals else None
+        if terminal and path is None:
+            raise ValueError("Unknown terminal")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM accounts WHERE id=? AND login=? AND server=?",
+                          (account_id, login, server)).fetchone() is None:
+                return False
+            if path and db.execute(
+                "SELECT 1 FROM terminal_assignments WHERE terminal=? AND account_id<>?", (path, account_id),
+            ).fetchone():
+                raise ValueError("Terminal already assigned")
+            if path:
+                db.execute("""
+                    INSERT INTO terminal_assignments VALUES (?, ?)
+                    ON CONFLICT(account_id) DO UPDATE SET terminal=excluded.terminal
+                """, (account_id, path))
+            else:
+                db.execute("DELETE FROM terminal_assignments WHERE account_id=?", (account_id,))
+            db.execute("UPDATE accounts SET quote=NULL, assignment_version=assignment_version+1 WHERE id=?",
+                       (account_id,))
+            return True
 
     def register(self, login, password, server):
         login, server = login.strip(), server.strip()
@@ -100,24 +129,24 @@ class Accounts:
 
     def poll(self):
         with closing(sqlite3.connect(self.path)) as db:
-            db.execute("BEGIN IMMEDIATE")
-            rows = db.execute("SELECT id, login, server, credential, quote FROM accounts ORDER BY id").fetchall()
-            assignments = self.terminals.assign(db, rows) if self.terminals else {}
-            quotes = dict(db.execute("SELECT id, quote FROM accounts"))
+            rows = db.execute("""
+                SELECT a.id, a.login, a.server, a.credential, a.quote, t.terminal, a.assignment_version
+                FROM accounts AS a LEFT JOIN terminal_assignments AS t ON a.id=t.account_id
+                ORDER BY a.id
+            """).fetchall()
         due = []
         for row in rows:
-            raw = quotes[row[0]]
-            quote = json.loads(raw) if raw else {}
+            quote = json.loads(row[4]) if row[4] else {}
             if not 0 <= self.clock() - quote.get("checked", -POLL_SECONDS) < POLL_SECONDS:
-                due.append((*row, assignments.get(row[0])))
+                due.append(row)
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(self._poll_one, due))
 
     def _poll_one(self, row):
-        account_id, login, server, credential, _, terminal = row
+        account_id, login, server, credential, _, terminal, assignment_version = row
         with closing(sqlite3.connect(self.path)) as db:
-            if db.execute("SELECT 1 FROM accounts WHERE id=? AND credential=?",
-                          (account_id, credential)).fetchone() is None:
+            if db.execute("SELECT 1 FROM accounts WHERE id=? AND credential=? AND assignment_version=?",
+                          (account_id, credential, assignment_version)).fetchone() is None:
                 return
         try:
             credentials = dict(login=login, server=server,
@@ -138,63 +167,32 @@ class Accounts:
             quote = dict(state="offline", diagnostic=probe_error(exc))
         quote["checked"] = self.clock()
         with closing(sqlite3.connect(self.path)) as db, db:
-            # An in-flight result cannot overwrite a newly registered password.
-            db.execute("UPDATE accounts SET quote=? WHERE id=? AND credential=?",
-                       (json.dumps(quote, allow_nan=False), account_id, credential))
+            # Discard a result if credentials or the terminal changed during the probe.
+            db.execute("UPDATE accounts SET quote=? WHERE id=? AND credential=? AND assignment_version=?",
+                       (json.dumps(quote, allow_nan=False), account_id, credential, assignment_version))
 
 
 class SnapshotReader:
-    def __init__(self, slots, command):
-        self.slots = {}
-        used = set()
+    def __init__(self, slots, command, prefix=None):
+        self.paths = {}
         for entry in slots:
-            terminal = entry["terminal"]
-            path = PureWindowsPath(terminal)
-            identity = (entry["broker"].casefold(), str(entry["login"]))
+            path = PureWindowsPath(entry["terminal"])
+            key = str(path).casefold()
             if (not path.is_absolute() or ".." in path.parts or path.name.lower() != "terminal64.exe"
-                    or str(path).casefold() in used or identity in self.slots):
-                raise ValueError("Each account needs a dedicated terminal")
-            self.slots[identity] = terminal
-            used.add(str(path).casefold())
-        self.paths = {str(PureWindowsPath(path)).casefold(): path for path in self.slots.values()}
+                    or key in self.paths):
+                raise ValueError("Invalid or duplicate terminal")
+            self.paths[key] = str(path)
+        if prefix:
+            root = Path(prefix).resolve() / "drive_c"
+            for exe in sorted(root.glob("Accounts/*/terminal64.exe")):
+                if exe.is_file() and exe.resolve().is_relative_to(root / "Accounts") and exe.resolve() == exe:
+                    path = str(PureWindowsPath("C:/", *exe.relative_to(root).parts))
+                    self.paths.setdefault(path.casefold(), path)
         self.command = command
         self.source = Path(__file__).with_name("snapshot.py").read_text(encoding="utf-8")
 
-    def assign(self, db, rows):
-        assignments = {}
-        free = self.paths.copy()
-        for account_id, path in db.execute("SELECT account_id, terminal FROM terminal_assignments").fetchall():
-            key = path.casefold()
-            if key in free:
-                assignments[account_id] = free.pop(key)
-            else:
-                db.execute("DELETE FROM terminal_assignments WHERE account_id=?", (account_id,))
-                db.execute("UPDATE accounts SET quote=NULL WHERE id=?", (account_id,))
-        waiting = []
-        for account_id, login, server, *_ in rows:
-            if account_id in assignments:
-                continue
-            preferred = self.slots.get((server.casefold(), login))
-            key = str(PureWindowsPath(preferred)).casefold() if preferred else None
-            if key in free:
-                assignments[account_id] = free.pop(key)
-            else:
-                waiting.append(account_id)
-        released = {path.casefold() for (path,) in db.execute("SELECT terminal FROM released_terminals")}
-        for account_id, path in zip(waiting, (path for key, path in free.items() if key in released)):
-            assignments[account_id] = path
-        for account_id, path in assignments.items():
-            inserted = db.execute(
-                "INSERT OR IGNORE INTO terminal_assignments(account_id, terminal) VALUES (?, ?)",
-                (account_id, str(PureWindowsPath(path))),
-            ).rowcount
-            if inserted:
-                db.execute("UPDATE accounts SET quote=NULL WHERE id=?", (account_id,))
-        return assignments
-
     def __call__(self, credentials):
-        identity = (credentials["server"].casefold(), credentials["login"])
-        terminal = credentials.get("terminal", self.slots.get(identity))
+        terminal = credentials.get("terminal")
         if terminal is None:
             return {"failure": "ACCOUNT_TERMINAL_NOT_CONFIGURED"}
         return run_snapshot(self.command + ["-c", self.source], [terminal, {key: credentials[key] for key in ("login", "server", "password")}])
@@ -250,6 +248,22 @@ def create(accounts, token, origin):
     def snapshots():
         return jsonify(accounts.public())
 
+    @app.get(PREFIX + "/terminals.json")
+    def terminals():
+        return jsonify(accounts.terminal_options())
+
+    @app.post(PREFIX + "/accounts/<int:account_id>/terminal")
+    def set_terminal(account_id):
+        try:
+            changed = accounts.set_terminal(
+                account_id, request.form["login"], request.form["broker"], request.form["terminal"],
+            )
+        except ValueError:
+            return render_template("account_dashboard.html", csrf=csrf, terminal_conflict=True), 409
+        if not changed:
+            abort(404)
+        return redirect(url_for("dashboard"), 303)
+
     @app.get(PREFIX + "/eligible.json")
     def eligible():
         return jsonify(accounts.public(eligible_only=True))
@@ -274,7 +288,7 @@ def main():
             raise SystemExit("Separate operator secret required")
         command = json.loads(os.environ["ACCOUNT_DASHBOARD_MT5_COMMAND"])
         slots = json.loads(Path(os.environ["ACCOUNT_DASHBOARD_TERMINALS"]).read_text())
-        reader = SnapshotReader(slots, command)
+        reader = SnapshotReader(slots, command, os.environ.get("WINEPREFIX"))
         accounts = Accounts(home / "accounts.sqlite", key, reader, terminals=reader)
         app = create(accounts, token, os.environ["ACCOUNT_DASHBOARD_ORIGIN"])
         from threading import Thread
